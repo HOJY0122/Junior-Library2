@@ -383,7 +383,7 @@ require_once 'includes/header.php';
                                         <input type="text" name="facility_name" maxlength="30" value="<?= e($facility['facility_name']) ?>" placeholder="Facility Name" required>
                                         <input type="text" name="location" maxlength="50" value="<?= e($facility['location']) ?>" placeholder="Location" required>
                                         
-                                        <select name="facility_type" required onchange="updateUpdateFormCapacity(this)">
+                                        <select name="facility_type" required>
                                             <option value="Private Study Room" <?= $facility['facility_type'] === 'Private Study Room' ? 'selected' : '' ?>>Private Study Room (Max 2)</option>
                                             <option value="Discussion Room" <?= $facility['facility_type'] === 'Discussion Room' ? 'selected' : '' ?>>Discussion Room (Max 10)</option>
                                             <option value="IT Computer Lab" <?= $facility['facility_type'] === 'IT Computer Lab' ? 'selected' : '' ?>>IT Computer Lab (Max 50)</option>
