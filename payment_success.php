@@ -96,8 +96,10 @@ try {
         redirect('receipt.php?id=' . urlencode($penaltyId));
     }
 
-    // The amount paid on Stripe must match the penalty in our database.
-    if ((int) $session->amount_total !== toStripeAmount($penalty['penalty_amount'])) {
+    // Amount paid on Stripe = penalty (from our database) + processing fee.
+    $processingFee = round((float) ($session->metadata->processing_fee ?? 0), 2);
+
+    if ((int) $session->amount_total !== toStripeAmount($penalty['penalty_amount']) + toStripeAmount($processingFee)) {
         throw new Exception('Paid amount does not match the penalty. Please contact the library.');
     }
 
@@ -132,6 +134,7 @@ try {
         SET penalty_status = 'Paid',
             payment_date = CURDATE(),
             payment_method = 'Card',
+            processing_fee = ?,
             card_id = ?,
             stripe_session_id = ?,
             stripe_payment_intent = ?
@@ -139,7 +142,7 @@ try {
         AND penalty_status = 'Unpaid'
     ");
 
-    $stmt->execute([$cardId, $session->id, $intentId, $penaltyId]);
+    $stmt->execute([$processingFee, $cardId, $session->id, $intentId, $penaltyId]);
 
     $pdo->commit();
 
