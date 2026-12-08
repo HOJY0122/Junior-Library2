@@ -14,120 +14,14 @@ if ($_SESSION['role'] !== 'Admin') {
 
 $pageTitle = 'Facility Issue Management';
 
-function uploadMultipleImages(?array $fileArray, string $folder, int $max = 3): array {
-    $uploaded = [null, null, null];
-    if (!$fileArray || !is_array($fileArray['name'])) {
-        return $uploaded;
-    }
-
-    $count = min(count($fileArray['name']), $max);
-    for ($i = 0; $i < $count; $i++) {
-        if ($fileArray['error'][$i] === UPLOAD_ERR_OK) {
-            $singleFile = [
-                'name'     => $fileArray['name'][$i],
-                'type'     => $fileArray['type'][$i],
-                'tmp_name' => $fileArray['tmp_name'][$i],
-                'error'    => $fileArray['error'][$i],
-                'size'     => $fileArray['size'][$i],
-            ];
-            $uploaded[$i] = uploadImage($singleFile, $folder);
-        }
-    }
-    return $uploaded;
-}
-
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = $_POST['action'] ?? '';
 
     try {
         
-        // UPDATE ISSUE 
-        
-        if ($action === 'update') {
-            $issueId = trim($_POST['issue_id'] ?? '');
-            $issueStatus = $_POST['issue_status'] ?? '';
-            $adminReply = trim($_POST['admin_reply'] ?? '');
-
-            $allowedStatuses = ['Pending', 'In Progress', 'Resolved'];
-
-            if ($issueId === '' || !in_array($issueStatus, $allowedStatuses, true)) {
-                throw new Exception('Invalid issue status.');
-            }
-            if ($adminReply === '') {
-                throw new Exception('Please enter a reply message.');
-            }
-            if (mb_strlen($adminReply) > 2000) {
-                throw new Exception('Reply cannot exceed 2000 characters.');
-            }
-
-            $pdo->beginTransaction();
-
-            $stmt = $pdo->prepare("SELECT issue_id FROM Facility_Issue WHERE issue_id = ? FOR UPDATE");
-            $stmt->execute([$issueId]);
-            if (!$stmt->fetch()) {
-                throw new Exception('Issue report not found.');
-            }
-
-            $stmt = $pdo->prepare("
-                SELECT reply_id, reply_image_file, reply_image_file_2, reply_image_file_3
-                FROM Reply_Facility_Issue
-                WHERE issue_id = ?
-                LIMIT 1
-            ");
-            $stmt->execute([$issueId]);
-            $existingReply = $stmt->fetch(PDO::FETCH_ASSOC);
-
-            [$newImg1, $newImg2, $newImg3] = uploadMultipleImages($_FILES['reply_images'] ?? null, 'replies', 3);
-            $hasNewPhotos = ($newImg1 !== null || $newImg2 !== null || $newImg3 !== null);
-
-            if ($existingReply) {
-                if ($hasNewPhotos) {
-                    if (!empty($existingReply['reply_image_file'])) deleteUploadedImage($existingReply['reply_image_file']);
-                    if (!empty($existingReply['reply_image_file_2'])) deleteUploadedImage($existingReply['reply_image_file_2']);
-                    if (!empty($existingReply['reply_image_file_3'])) deleteUploadedImage($existingReply['reply_image_file_3']);
-
-                    $finalImg1 = $newImg1;
-                    $finalImg2 = $newImg2;
-                    $finalImg3 = $newImg3;
-                } else {
-                    $finalImg1 = $existingReply['reply_image_file'];
-                    $finalImg2 = $existingReply['reply_image_file_2'];
-                    $finalImg3 = $existingReply['reply_image_file_3'];
-                }
-
-                $stmt = $pdo->prepare("
-                    UPDATE Reply_Facility_Issue
-                    SET admin_reply_message = ?,
-                        admin_reply_status = 1,
-                        reply_image_file = ?,
-                        reply_image_file_2 = ?,
-                        reply_image_file_3 = ?,
-                        reply_date = CURDATE()
-                    WHERE reply_id = ?
-                ");
-                $stmt->execute([$adminReply, $finalImg1, $finalImg2, $finalImg3, $existingReply['reply_id']]);
-            } else {
-                $replyId = generateReplyId($pdo);
-
-                $stmt = $pdo->prepare("
-                    INSERT INTO Reply_Facility_Issue
-                    (reply_id, issue_id, admin_reply_message, admin_reply_status, reply_image_file, reply_image_file_2, reply_image_file_3, reply_date)
-                    VALUES (?, ?, ?, 1, ?, ?, ?, CURDATE())
-                ");
-                $stmt->execute([$replyId, $issueId, $adminReply, $newImg1, $newImg2, $newImg3]);
-            }
-
-            $stmt = $pdo->prepare("UPDATE Facility_Issue SET issue_status = ? WHERE issue_id = ?");
-            $stmt->execute([$issueStatus, $issueId]);
-
-            $pdo->commit();
-            setSuccess('Issue status and reply updated successfully.');
-        }
-
-        
         // DELETE ISSUE REPORT AND ALL PHOTOS
         
-        elseif ($action === 'delete') {
+        if ($action === 'delete') {
             $issueId = trim($_POST['issue_id'] ?? '');
             if ($issueId === '') {
                 throw new Exception('Invalid issue ID.');
@@ -306,16 +200,13 @@ require_once 'includes/header.php';
                         <th>Status</th>
                         <th>Admin Reply</th>
                         <th>Reply Photos</th>
-                        <th>Reply Date</th>
-                        <th>Update</th>
-                        <th>Delete</th>
+                        <th class="sticky-action">Action</th>
                     </tr>
                 </thead>
                 <tbody>
                     <?php foreach ($issues as $issue): ?>
                         <?php
-                        $previewContainerId = 'reply-preview-' . preg_replace('/[^A-Za-z0-9_-]/', '', $issue['issue_id']);
-                        $iYear = substr($issue['report_date'], 0, 4);
+                                                $iYear = substr($issue['report_date'], 0, 4);
                         $iMonth = substr($issue['report_date'], 5, 2);
                         $iSearch = strtolower($issue['issue_id'] . ' ' . $issue['full_name'] . ' ' . $issue['email'] . ' ' . $issue['facility_name'] . ' ' . $issue['issue_description'] . ' ' . ($issue['admin_reply_message'] ?? ''));
                         ?>
@@ -337,7 +228,7 @@ require_once 'includes/header.php';
                             <td><?= e($issue['issue_description']) ?></td>
 
                             <!-- Issue Photos -->
-                            <td style="min-width: 120px;">
+                            <td style="min-width: 90px;">
                                 <?php
                                 $issueImgs = array_filter([
                                     $issue['issue_image_file'],
@@ -347,7 +238,7 @@ require_once 'includes/header.php';
                                 if (!empty($issueImgs)) {
                                     $idx = 1;
                                     foreach ($issueImgs as $img) {
-                                        echo '<img src="' . e($img) . '" alt="Issue Photo ' . $idx . '" onclick="openRowZoom(this)" style="max-width:50px;border-radius:4px;margin-right:3px;cursor:zoom-in;">';
+                                        echo '<img src="' . e($img) . '" alt="Issue Photo ' . $idx . '" onclick="openRowZoom(this)" style="width:38px;height:38px;object-fit:cover;border-radius:6px;margin:0 3px 3px 0;cursor:zoom-in;">';
                                         $idx++;
                                     }
                                 } else {
@@ -363,13 +254,14 @@ require_once 'includes/header.php';
                             <td>
                                 <?php if (!empty($issue['admin_reply_message'])): ?>
                                     <?= nl2br(e($issue['admin_reply_message'])) ?>
+                                    <br><small>Replied <?= e(formatDate($issue['reply_date'])) ?></small>
                                 <?php else: ?>
                                     -
                                 <?php endif; ?>
                             </td>
 
                             <!-- Reply Photos (1-3 Zoomable) -->
-                            <td style="min-width: 120px;">
+                            <td style="min-width: 90px;">
                                 <?php
                                 $replyImgs = array_filter([
                                     $issue['reply_image_file'],
@@ -379,7 +271,7 @@ require_once 'includes/header.php';
                                 if (!empty($replyImgs)) {
                                     $idx = 1;
                                     foreach ($replyImgs as $img) {
-                                        echo '<img src="' . e($img) . '" alt="Reply Photo ' . $idx . '" onclick="openRowZoom(this)" style="max-width:50px;border-radius:4px;margin-right:3px;cursor:zoom-in;">';
+                                        echo '<img src="' . e($img) . '" alt="Reply Photo ' . $idx . '" onclick="openRowZoom(this)" style="width:38px;height:38px;object-fit:cover;border-radius:6px;margin:0 3px 3px 0;cursor:zoom-in;">';
                                         $idx++;
                                     }
                                 } else {
@@ -388,48 +280,20 @@ require_once 'includes/header.php';
                                 ?>
                             </td>
 
-                            <td>
-                                <?= !empty($issue['reply_date']) ? e(formatDate($issue['reply_date'])) : '-' ?>
-                            </td>
-
-                            <!-- Update Form -->
-                            <td style="min-width: 280px;">
-                                <form method="POST" action="admin_facility_issues.php" enctype="multipart/form-data">
-                                    <?= csrfField() ?>
-                                    <input type="hidden" name="action" value="update">
-                                    <input type="hidden" name="issue_id" value="<?= e($issue['issue_id']) ?>">
-
-                                    <div style="display: flex; flex-direction: column; gap: 6px;">
-                                        <select name="issue_status" required>
-                                            <option value="Pending" <?= $issue['issue_status'] === 'Pending' ? 'selected' : '' ?>>Pending</option>
-                                            <option value="In Progress" <?= $issue['issue_status'] === 'In Progress' ? 'selected' : '' ?>>In Progress</option>
-                                            <option value="Resolved" <?= $issue['issue_status'] === 'Resolved' ? 'selected' : '' ?>>Resolved</option>
-                                        </select>
-
-                                        <textarea name="admin_reply" rows="3" maxlength="2000" placeholder="Enter your reply..." required><?= e($issue['admin_reply_message'] ?? '') ?></textarea>
-
-                                        <small><?= !empty($replyImgs) ? 'Replace Reply Photos (Max 3):' : 'Attach Photos (Max 3, Optional):' ?></small>
-                                        <div>
-                                            <input type="file" name="reply_images[]" accept="image/*" multiple style="display: none;" onchange="handleMultiImageSelect(this, '<?= $previewContainerId ?>', 3)">
-                                            <button type="button" class="btn btn-secondary" onclick="this.previousElementSibling.click()" style="width: 100%; background: #f0f2f5; color: #1b2d45; border: 1px solid #ccc; padding: 6px 10px; border-radius: 6px; cursor: pointer;">
-                                                📷 + Choose Photos (0/3)
-                                            </button>
-                                            <div id="<?= $previewContainerId ?>" style="display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap;"></div>
-                                        </div>
-
-                                        <button type="submit" class="btn btn-primary">Update</button>
-                                    </div>
-                                </form>
-                            </td>
-
-                            <!-- Delete Form -->
-                            <td>
-                                <form method="POST" action="admin_facility_issues.php" data-confirm="Are you sure you want to delete this issue report?" data-confirm-title="Delete Issue Report" data-confirm-ok="Delete" data-confirm-danger>
+                            <!-- Reply opens its own page; Delete stays here -->
+                            <td class="sticky-action">
+                                <div class="action-stack">
+                                    <a href="admin_issue_reply.php?id=<?= e(urlencode($issue['issue_id'])) ?>"
+                                       class="btn <?= empty($issue['reply_id']) ? 'btn-primary' : 'btn-outline' ?>">
+                                        <?= empty($issue['reply_id']) ? 'Reply' : 'Edit Reply' ?>
+                                    </a>
+                                    <form method="POST" action="admin_facility_issues.php" data-confirm="Are you sure you want to delete this issue report?" data-confirm-title="Delete Issue Report" data-confirm-ok="Delete" data-confirm-danger>
                                     <?= csrfField() ?>
                                     <input type="hidden" name="action" value="delete">
                                     <input type="hidden" name="issue_id" value="<?= e($issue['issue_id']) ?>">
                                     <button type="submit" class="btn btn-danger">Delete</button>
                                 </form>
+                                </div>
                             </td>
                         </tr>
                     <?php endforeach; ?>
@@ -494,74 +358,6 @@ function resetAdminFilters() {
     filterAdminIssues();
 }
 
-
-// MULTI-IMAGE ATTACHMENT (1-3 PHOTOS)
-
-const fileQueues = new WeakMap();
-
-function handleMultiImageSelect(input, previewId, maxFiles = 3) {
-    if (!fileQueues.has(input)) {
-        fileQueues.set(input, new DataTransfer());
-    }
-    const dt = fileQueues.get(input);
-
-    for (const file of input.files) {
-        if (dt.files.length >= maxFiles) {
-            alert(`You can only attach up to ${maxFiles} photos.`);
-            break;
-        }
-        dt.items.add(file);
-    }
-
-    input.files = dt.files;
-    renderMultiImagePreview(input, previewId, maxFiles);
-}
-
-function removeQueuedImage(input, index, previewId, maxFiles = 3) {
-    const dt = fileQueues.get(input);
-    const updatedDt = new DataTransfer();
-
-    Array.from(dt.files).forEach((file, i) => {
-        if (i !== index) updatedDt.items.add(file);
-    });
-
-    fileQueues.set(input, updatedDt);
-    input.files = updatedDt.files;
-    renderMultiImagePreview(input, previewId, maxFiles);
-}
-
-function renderMultiImagePreview(input, previewId, maxFiles) {
-    const dt = fileQueues.get(input);
-    const previewBox = document.getElementById(previewId);
-    const btn = input.nextElementSibling;
-
-    btn.textContent = `📷 + Choose Photos (${dt.files.length}/${maxFiles})`;
-    btn.disabled = (dt.files.length >= maxFiles);
-    previewBox.innerHTML = '';
-
-    Array.from(dt.files).forEach((file, idx) => {
-        const reader = new FileReader();
-        reader.onload = function(e) {
-            const wrapper = document.createElement('div');
-            wrapper.style.cssText = 'position: relative; width: 50px; height: 50px;';
-
-            const img = document.createElement('img');
-            img.src = e.target.result;
-            img.style.cssText = 'width: 100%; height: 100%; object-fit: cover; border-radius: 6px; border: 1px solid #ccc;';
-
-            const removeBtn = document.createElement('button');
-            removeBtn.type = 'button';
-            removeBtn.textContent = '×';
-            removeBtn.style.cssText = 'position: absolute; top: -6px; right: -6px; background: #d9534f; color: white; border: none; border-radius: 50%; width: 18px; height: 18px; font-size: 12px; line-height: 1; cursor: pointer;';
-            removeBtn.onclick = () => removeQueuedImage(input, idx, previewId, maxFiles);
-
-            wrapper.appendChild(img);
-            wrapper.appendChild(removeBtn);
-            previewBox.appendChild(wrapper);
-        };
-        reader.readAsDataURL(file);
-    });
-}
 
 // ZOOM AND SLIDER FUNCTIONS FOR IMAGE 
 

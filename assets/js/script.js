@@ -410,3 +410,215 @@ window.addEventListener("pageshow", function () {
 function printReceipt() {
     window.print();
 }
+
+
+/* =====================================
+   SHOW / HIDE PASSWORD (eye button)
+   Every password box on every page gets an eye button automatically.
+===================================== */
+
+document.addEventListener("DOMContentLoaded", function () {
+
+    const eyeOpen =
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+        '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+
+    const eyeClosed =
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+        '<path d="M17.94 17.94A10.07 10.07 0 0 1 12 19c-6.5 0-10-7-10-7a18.5 18.5 0 0 1 5.06-5.94"/>' +
+        '<path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c6.5 0 10 7 10 7a18.5 18.5 0 0 1-2.16 3.19"/>' +
+        '<path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><path d="M1 1l22 22"/></svg>';
+
+    document.querySelectorAll('input[type="password"]').forEach(function (input) {
+
+        if (input.closest(".password-field")) {
+            return;
+        }
+
+        // Wrap the input so the button can sit inside it on the right.
+        const wrapper = document.createElement("span");
+        wrapper.className = "password-field";
+        input.parentNode.insertBefore(wrapper, input);
+        wrapper.appendChild(input);
+
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "password-toggle";
+        button.setAttribute("aria-label", "Show password");
+        button.setAttribute("aria-pressed", "false");
+        button.innerHTML = eyeOpen;
+        wrapper.appendChild(button);
+
+        button.addEventListener("click", function () {
+            const show = input.type === "password";
+
+            input.type = show ? "text" : "password";
+            button.innerHTML = show ? eyeClosed : eyeOpen;
+            button.setAttribute("aria-label", show ? "Hide password" : "Show password");
+            button.setAttribute("aria-pressed", show ? "true" : "false");
+
+            // Keep the cursor in the box.
+            input.focus();
+        });
+    });
+
+    // Hide the password again before the form is sent.
+    document.addEventListener("submit", function (event) {
+        event.target.querySelectorAll(".password-field input").forEach(function (input) {
+            input.type = "password";
+        });
+    }, true);
+
+});
+
+
+/* =====================================
+   PHOTO VIEWER (book photos, issue photos ...)
+   Usage:
+   <button class="thumb" data-gallery='["a.jpg","b.jpg"]' data-gallery-title="The King">
+   Click opens a full-screen viewer with previous / next (also arrow keys, Esc).
+===================================== */
+
+(function () {
+
+    let modal = null;
+    let photos = [];
+    let index = 0;
+    let title = "";
+    let lastFocus = null;
+
+    function build() {
+        modal = document.createElement("div");
+        modal.className = "gallery-modal";
+        modal.hidden = true;
+        modal.setAttribute("role", "dialog");
+        modal.setAttribute("aria-modal", "true");
+        modal.innerHTML =
+            '<img alt="">' +
+            '<button type="button" class="gallery-btn gallery-close" aria-label="Close">&times;</button>' +
+            '<button type="button" class="gallery-btn gallery-prev" aria-label="Previous photo">&#10094;</button>' +
+            '<button type="button" class="gallery-btn gallery-next" aria-label="Next photo">&#10095;</button>' +
+            '<div class="gallery-caption"></div>';
+        document.body.appendChild(modal);
+
+        modal.addEventListener("click", function (event) {
+            if (event.target === modal || event.target.closest(".gallery-close")) {
+                close();
+            } else if (event.target.closest(".gallery-prev")) {
+                show(index - 1);
+            } else if (event.target.closest(".gallery-next")) {
+                show(index + 1);
+            }
+        });
+    }
+
+    function show(newIndex) {
+        index = (newIndex + photos.length) % photos.length;
+
+        const many = photos.length > 1;
+        modal.querySelector("img").src = photos[index];
+        modal.querySelector("img").alt = title;
+        modal.querySelector(".gallery-prev").hidden = !many;
+        modal.querySelector(".gallery-next").hidden = !many;
+        modal.querySelector(".gallery-caption").textContent =
+            (title ? title + "  ·  " : "") + "Photo " + (index + 1) + " of " + photos.length;
+    }
+
+    function open(list, start, caption) {
+        if (!modal) {
+            build();
+        }
+
+        photos = list;
+        title = caption || "";
+        lastFocus = document.activeElement;
+        show(start || 0);
+        modal.hidden = false;
+        modal.querySelector(".gallery-close").focus();
+    }
+
+    function close() {
+        modal.hidden = true;
+        modal.querySelector("img").removeAttribute("src");
+
+        if (lastFocus) {
+            lastFocus.focus();
+        }
+    }
+
+    document.addEventListener("click", function (event) {
+        const trigger = event.target.closest("[data-gallery]");
+
+        if (!trigger) {
+            return;
+        }
+
+        event.preventDefault();
+
+        let list = [];
+
+        try {
+            list = JSON.parse(trigger.dataset.gallery);
+        } catch (e) {
+            list = [];
+        }
+
+        if (list.length) {
+            open(list, parseInt(trigger.dataset.galleryStart || "0", 10), trigger.dataset.galleryTitle);
+        }
+    });
+
+    document.addEventListener("keydown", function (event) {
+        if (!modal || modal.hidden) {
+            return;
+        }
+
+        if (event.key === "Escape") close();
+        if (event.key === "ArrowLeft") show(index - 1);
+        if (event.key === "ArrowRight") show(index + 1);
+    });
+
+})();
+
+
+/* =====================================
+   PHOTO PICKER PREVIEW (Add / Edit Book)
+   Shows the chosen picture straight away in its slot.
+===================================== */
+
+document.addEventListener("change", function (event) {
+    const input = event.target;
+
+    if (!input.matches('.photo-slot input[type="file"]')) {
+        return;
+    }
+
+    const preview = document.querySelector('[data-photo-preview-for="' + input.id + '"]');
+
+    if (!preview) {
+        return;
+    }
+
+    if (!preview.dataset.original) {
+        preview.dataset.original = preview.innerHTML;
+    }
+
+    const file = input.files && input.files[0];
+
+    if (!file) {
+        preview.innerHTML = preview.dataset.original;
+        return;
+    }
+
+    const img = document.createElement("img");
+    img.alt = "";
+    img.src = URL.createObjectURL(file);
+    preview.innerHTML = "";
+    preview.appendChild(img);
+
+    // A new photo replaces the old one, so "Remove" no longer applies.
+    const remove = input.parentNode.querySelector(".photo-remove input");
+    if (remove) {
+        remove.checked = false;
+    }
+});

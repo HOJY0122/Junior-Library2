@@ -30,7 +30,7 @@ if (
 
     try {
 
-        // Check active loans, including Pending return requests.
+        // Check books still on loan (not yet returned at the counter).
         $checkLoan = $pdo->prepare("
             SELECT l.loan_id
             FROM Loan l
@@ -53,10 +53,20 @@ if (
         if ($checkLoan->fetch()) {
 
             setError(
-                'Cannot delete a book that is currently borrowed or awaiting return review.'
+                'Cannot delete a book that is currently on loan.'
             );
 
         } else {
+            // Remember the photos so the files can be removed afterwards.
+            $photoStmt = $pdo->prepare("
+                SELECT book_image_file, book_image_file_2, book_image_file_3
+                FROM Book
+                WHERE book_id = ?
+            ");
+
+            $photoStmt->execute([$bookId]);
+
+            $oldPhotos = $photoStmt->fetch(PDO::FETCH_ASSOC) ?: [];
 
             $deleteStmt = $pdo->prepare("
                 DELETE FROM Book
@@ -66,6 +76,10 @@ if (
             $deleteStmt->execute([$bookId]);
 
             if ($deleteStmt->rowCount() > 0) {
+
+                foreach ($oldPhotos as $photo) {
+                    deleteUploadedImage($photo);
+                }
 
                 setSuccess('Book deleted successfully.');
 
@@ -162,6 +176,8 @@ if (
 
         try {
 
+            $photos = null;
+
             $pdo->beginTransaction();
 
 
@@ -241,7 +257,7 @@ if (
                 |--------------------------------------------------------------------------
                 */
 
-                // Pending return requests are still counted as borrowed.
+                // Books not yet returned at the counter are counted as borrowed.
                 $activeStmt = $pdo->prepare("
                     SELECT COUNT(*)
                     FROM Loan l
@@ -304,21 +320,39 @@ if (
                 |--------------------------------------------------------------------------
                 */
 
+                $photos = handlePhotoSlots(
+                    $existingBook,
+                    'book_image_file',
+                    'book_image',
+                    'books'
+                );
+
                 $updateStmt = $pdo->prepare("
                     UPDATE Book
                     SET
                         book_quantity = ?,
-                        book_status = ?
+                        book_status = ?,
+                        book_image_file = ?,
+                        book_image_file_2 = ?,
+                        book_image_file_3 = ?
                     WHERE book_id = ?
                 ");
 
                 $updateStmt->execute([
                     $newQuantity,
                     $newStatus,
+                    $photos['final'][0],
+                    $photos['final'][1],
+                    $photos['final'][2],
                     $bookId
                 ]);
 
                 $pdo->commit();
+
+                // Saved: now remove photos that were replaced or removed.
+                foreach ($photos['old'] as $oldPhoto) {
+                    deleteUploadedImage($oldPhoto);
+                }
 
                 setSuccess(
                     "Existing book updated successfully. "
@@ -334,6 +368,13 @@ if (
                 |--------------------------------------------------------------------------
                 */
 
+                $photos = handlePhotoSlots(
+                    null,
+                    'book_image_file',
+                    'book_image',
+                    'books'
+                );
+
                 $insertStmt = $pdo->prepare("
                     INSERT INTO Book
                     (
@@ -345,10 +386,12 @@ if (
                         book_isbn,
                         book_status,
                         book_description,
-                        book_quantity
+                        book_quantity,
+                        book_image_file,
+                        book_image_file_2,
+                        book_image_file_3
                     )
-
-                    VALUES (?, ?, ?, ?, ?, ?, 'Available', ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, 'Available', ?, ?, ?, ?, ?)
                 ");
 
                 $insertStmt->execute([
@@ -359,10 +402,18 @@ if (
                     $price,
                     $isbn !== '' ? $isbn : null,
                     $description,
-                    $quantity
+                    $quantity,
+                    $photos['final'][0],
+                    $photos['final'][1],
+                    $photos['final'][2]
                 ]);
 
                 $pdo->commit();
+
+                // Saved: now remove photos that were replaced or removed.
+                foreach ($photos['old'] as $oldPhoto) {
+                    deleteUploadedImage($oldPhoto);
+                }
 
                 setSuccess(
                     "New book added successfully. Total quantity: {$quantity}."
@@ -371,6 +422,12 @@ if (
             }
 
         } catch (PDOException $e) {
+
+            // Not saved: throw away photos uploaded in this request.
+            foreach ($photos['new'] ?? [] as $newPhoto) {
+                deleteUploadedImage($newPhoto);
+            }
+
 
             if ($pdo->inTransaction()) {
                 $pdo->rollBack();
@@ -385,6 +442,12 @@ if (
             );
 
         } catch (Exception $e) {
+
+            // Not saved: throw away photos uploaded in this request.
+            foreach ($photos['new'] ?? [] as $newPhoto) {
+                deleteUploadedImage($newPhoto);
+            }
+
 
             if ($pdo->inTransaction()) {
                 $pdo->rollBack();
@@ -492,7 +555,7 @@ require_once 'includes/header.php';
 
         <br>
 
-        <form method="POST" action="book_management.php">
+        <form method="POST" action="book_management.php" enctype="multipart/form-data">
 
             <?= csrfField() ?>
 
@@ -622,6 +685,19 @@ require_once 'includes/header.php';
             </div>
 
 
+            <div class="form-group">
+
+                <label>Book Photos (up to 3)</label>
+
+                <?= photoSlotsHtml(null, 'book_image_file', 'book_image', 'Photo') ?>
+
+                <small>
+                    For an existing Book ID, new photos replace the photos in the same slot.
+                </small>
+
+            </div>
+
+
             <button
                 type="submit"
                 name="add_book"
@@ -672,6 +748,7 @@ require_once 'includes/header.php';
             <thead>
 
                 <tr>
+                    <th>Photo</th>
                     <th>Book ID</th>
                     <th>Category</th>
                     <th>Book Title</th>
@@ -707,6 +784,10 @@ require_once 'includes/header.php';
                         ?>
 
                         <tr>
+
+                            <td>
+                                <?= photoThumb(recordPhotos($book, 'book_image_file'), $book['title']) ?>
+                            </td>
 
                             <td>
                                 <?= e($book['book_id']) ?>
@@ -798,7 +879,7 @@ require_once 'includes/header.php';
 
                     <tr>
 
-                        <td colspan="11" style="text-align:center;">
+                        <td colspan="12" style="text-align:center;">
                             No books found.
                         </td>
 

@@ -174,9 +174,10 @@ CREATE TABLE IF NOT EXISTS Penalty (
 
     payment_date DATE DEFAULT NULL,
 
-    -- Stripe references (see stripe_checkout.php / payment_success.php)
-    stripe_session_id VARCHAR(255) DEFAULT NULL,
-    stripe_payment_intent VARCHAR(255) DEFAULT NULL,
+    -- How it was paid (card payments: see pay_penalty.php and the
+    -- payment_card table in database/tutor_feedback_update.sql)
+    payment_method ENUM('Card', 'Counter') DEFAULT NULL,
+    card_id VARCHAR(10) DEFAULT NULL,
 
     PRIMARY KEY (penalty_id),
 

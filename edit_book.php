@@ -176,6 +176,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         try {
 
+            $photos = null;
+
             $pdo->beginTransaction();
 
 
@@ -287,6 +289,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             |--------------------------------------------------------------------------
             */
 
+            $photos = handlePhotoSlots(
+                $currentBook,
+                'book_image_file',
+                'book_image',
+                'books'
+            );
+
             $updateStmt = $pdo->prepare("
                 UPDATE Book
 
@@ -298,7 +307,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     book_price = ?,
                     book_description = ?,
                     book_quantity = ?,
-                    book_status = ?
+                    book_status = ?,
+                    book_image_file = ?,
+                    book_image_file_2 = ?,
+                    book_image_file_3 = ?
 
                 WHERE book_id = ?
             ");
@@ -319,6 +331,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 $newStatus,
 
+                $photos['final'][0],
+                $photos['final'][1],
+                $photos['final'][2],
+
                 $bookId
 
             ]);
@@ -326,12 +342,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $pdo->commit();
 
+            // Saved: now remove photos that were replaced or removed.
+            foreach ($photos['old'] as $oldPhoto) {
+                deleteUploadedImage($oldPhoto);
+            }
+
             setSuccess('Book updated successfully.');
 
             redirect('book_management.php');
 
 
         } catch (PDOException $e) {
+
+            // Not saved: throw away photos uploaded in this request.
+            foreach ($photos['new'] ?? [] as $newPhoto) {
+                deleteUploadedImage($newPhoto);
+            }
 
             if ($pdo->inTransaction()) {
                 $pdo->rollBack();
@@ -347,6 +373,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 
         } catch (Exception $e) {
+
+            // Not saved: throw away photos uploaded in this request.
+            foreach ($photos['new'] ?? [] as $newPhoto) {
+                deleteUploadedImage($newPhoto);
+            }
 
             if ($pdo->inTransaction()) {
                 $pdo->rollBack();
@@ -417,7 +448,7 @@ require_once 'includes/header.php';
 
     <div class="dashboard-card">
 
-        <form method="POST" action="">
+        <form method="POST" action="" enctype="multipart/form-data">
 
             <?= csrfField() ?>
 
@@ -618,6 +649,15 @@ require_once 'includes/header.php';
                     Available or Borrowed status is automatically
                     determined by the current stock and active loans.
                 </small>
+
+            </div>
+
+
+            <div class="form-group">
+
+                <label>Book Photos (up to 3)</label>
+
+                <?= photoSlotsHtml($book, 'book_image_file', 'book_image', 'Photo') ?>
 
             </div>
 

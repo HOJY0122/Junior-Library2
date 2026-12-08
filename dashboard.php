@@ -164,8 +164,8 @@ include __DIR__ . '/includes/header.php';
 
     <div class="dashboard-card">
         <span class="card-icon green"><?= icon('return') ?></span>
-        <h3>Return Book</h3>
-        <p>Return borrowed books.</p>
+        <h3>My Loans</h3>
+        <p>See your borrowed books and their return status.</p>
         <a href="return_book.php" class="btn btn-primary">Open</a>
     </div>
 
@@ -223,8 +223,8 @@ include __DIR__ . '/includes/header.php';
 
         <div class="dashboard-card">
             <span class="card-icon green"><?= icon('clipboard') ?></span>
-            <h3>Return Review</h3>
-            <p>Review and confirm users' book return requests.</p>
+            <h3>Book Returns</h3>
+            <p>Record books returned at the counter.</p>
             <a href="admin_return_review.php" class="btn btn-primary">Open</a>
         </div>
 

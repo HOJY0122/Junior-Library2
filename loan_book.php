@@ -68,8 +68,8 @@ if (
         | Count Active Loans
         |--------------------------------------------------------------------------
         |
-        | A book with a Pending return request is STILL considered borrowed.
-        | Only Admin-approved returns are excluded from active loans.
+        | A book stays borrowed until the Admin records its return at the
+        | counter (old Pending return requests also still count as borrowed).
         |
         */
 
@@ -208,7 +208,7 @@ $categories = $categoryStmt->fetchAll(PDO::FETCH_COLUMN);
 | Retrieve Books With Available Copies
 |--------------------------------------------------------------------------
 |
-| Pending return requests are still counted as borrowed.
+| Books not yet returned at the counter are counted as borrowed.
 |
 */
 
@@ -466,7 +466,7 @@ require_once 'includes/header.php';
                     <th>Author</th>
                     <th>Loan Date</th>
                     <th>Due Date</th>
-                    <th>Return / Request Date</th>
+                    <th>Returned On</th>
                     <th>Status</th>
                 </tr>
 
@@ -505,30 +505,14 @@ require_once 'includes/header.php';
                             </td>
 
                             <td>
-                                <?= e(formatDate($loan['return_date'])) ?>
+                                <?= ($loan['return_status'] === null || $loan['return_status'] === 'Pending')
+                                    ? '-'
+                                    : e(formatDate($loan['return_date'])) ?>
                             </td>
 
                             <td>
 
-                                <?php if ($loan['return_status'] === 'Pending'): ?>
-
-                                    <span class="status-badge">
-                                        Pending Review
-                                    </span>
-
-                                <?php elseif ($loan['return_status'] !== null): ?>
-
-                                    <span class="status status-available">
-                                        Returned
-                                    </span>
-
-                                <?php else: ?>
-
-                                    <span class="status status-borrowed">
-                                        On Borrowing
-                                    </span>
-
-                                <?php endif; ?>
+                                <?= loanStatusBadge($loan['return_status'], $loan['due_date']) ?>
 
                             </td>
 

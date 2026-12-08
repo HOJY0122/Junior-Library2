@@ -12,7 +12,7 @@ requireLogin();
 |--------------------------------------------------------------------------
 | receipt.php?id=P0001
 |
-| Shown automatically after a successful Stripe payment, and can be opened
+| Shown automatically after a successful card payment (pay_penalty.php), and can be opened
 | again any time from Payment History ("Receipt" button) to view or print.
 |
 | Who can see it: the user who owns the penalty, or an Admin.
@@ -43,7 +43,9 @@ $stmt = $pdo->prepare("
         p.penalty_amount,
         p.penalty_status,
         p.payment_date,
-        p.stripe_payment_intent,
+        p.payment_method,
+        c.card_number,
+        c.card_holder,
         r.return_id,
         r.return_date,
         r.return_status,
@@ -65,6 +67,8 @@ $stmt = $pdo->prepare("
         ON l.book_id = b.book_id
     INNER JOIN `User` u
         ON l.user_id = u.user_id
+    LEFT JOIN payment_card c
+        ON p.card_id = c.card_id
     WHERE p.penalty_id = ?
     LIMIT 1
 ");
@@ -90,8 +94,13 @@ if ($receipt['penalty_status'] !== 'Paid') {
 
 $receiptNo = 'RCPT-' . $receipt['penalty_id'];
 
-$paidByCard    = !empty($receipt['stripe_payment_intent']);
+$paidByCard    = ($receipt['payment_method'] ?? '') === 'Card';
 $paymentMethod = $paidByCard ? 'Card' : 'Counter / Manual';
+
+// Only the last 4 digits of the card are ever shown.
+if ($paidByCard && !empty($receipt['card_number'])) {
+    $paymentMethod = 'Card •••• ' . substr($receipt['card_number'], -4);
+}
 
 $overdueDays   = (int) $receipt['overdue_days'];
 $totalAmount   = (float) $receipt['penalty_amount'];

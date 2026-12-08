@@ -171,6 +171,7 @@ require_once 'includes/header.php';
             <thead>
 
                 <tr>
+                    <th>Photo</th>
                     <th>Book ID</th>
                     <th>Category</th>
                     <th>Book Title</th>
@@ -191,6 +192,10 @@ require_once 'includes/header.php';
                     <?php foreach ($books as $book): ?>
 
                         <tr>
+
+                            <td>
+                                <?= photoThumb(recordPhotos($book, 'book_image_file'), $book['title']) ?>
+                            </td>
 
                             <td>
                                 <?= e($book['book_id']) ?>
@@ -280,7 +285,7 @@ require_once 'includes/header.php';
 
                     <tr>
 
-                        <td colspan="9" style="text-align:center;">
+                        <td colspan="10" style="text-align:center;">
                             No books found.
                         </td>
 

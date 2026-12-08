@@ -2,198 +2,45 @@
 
 require_once 'config/database.php';
 require_once 'includes/functions.php';
-require_once 'includes/id_generator.php';
+require_once 'includes/icons.php';
 
 requireLogin();
 
-$pageTitle = 'Return Book';
-
-
 /*
 |--------------------------------------------------------------------------
-| Generate Return ID
+| My Loans
 |--------------------------------------------------------------------------
+| Books are returned at the library COUNTER (offline). The user does not
+| submit a return here any more: the Admin checks the book and records the
+| result on admin_return_review.php.
+|
+| This page only SHOWS the user every book they borrowed and its status:
+| On Loan / Overdue / Returned / Returned Late / Damaged, plus any penalty.
 */
 
-// generateReturnId() is in includes/id_generator.php
-
-
-/*
-|--------------------------------------------------------------------------
-| Process Book Return Request
-|--------------------------------------------------------------------------
-*/
-
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-
-    $loanId = trim($_POST['loan_id'] ?? '');
-    $userId = $_SESSION['user_id'];
-
-    if ($loanId === '') {
-
-        setError('Invalid loan record.');
-        redirect('return_book.php');
-    }
-
-    try {
-
-        $pdo->beginTransaction();
-
-        /*
-        |--------------------------------------------------------------------------
-        | Find Current User's Loan
-        |--------------------------------------------------------------------------
-        */
-
-        $stmt = $pdo->prepare("
-            SELECT
-                l.*,
-                b.book_id,
-                b.title,
-                b.book_status,
-                b.book_quantity
-
-            FROM Loan l
-
-            INNER JOIN Book b
-                ON l.book_id = b.book_id
-
-            WHERE l.loan_id = ?
-            AND l.user_id = ?
-
-            FOR UPDATE
-        ");
-
-        $stmt->execute([
-            $loanId,
-            $userId
-        ]);
-
-        $loan = $stmt->fetch(PDO::FETCH_ASSOC);
-
-        if (!$loan) {
-            throw new Exception('Loan record not found.');
-        }
-
-
-        /*
-        |--------------------------------------------------------------------------
-        | Check Existing Return Request
-        |--------------------------------------------------------------------------
-        */
-
-        $stmt = $pdo->prepare("
-            SELECT return_id
-            FROM `Return`
-            WHERE loan_id = ?
-        ");
-
-        $stmt->execute([$loanId]);
-
-        if ($stmt->fetch()) {
-            throw new Exception(
-                'This book already has a return request.'
-            );
-        }
-
-
-        /*
-        |--------------------------------------------------------------------------
-        | Generate Return ID
-        |--------------------------------------------------------------------------
-        */
-
-        $returnId = generateReturnId($pdo);
-
-
-        /*
-        |--------------------------------------------------------------------------
-        | Submit Return Request
-        |--------------------------------------------------------------------------
-        |
-        | Student / Staff can only submit a return request.
-        | Admin must inspect and confirm the returned book.
-        |
-        | Do not calculate penalty here.
-        | Do not create Penalty record here.
-        | Do not update Book status here.
-        |
-        */
-
-        $stmt = $pdo->prepare("
-            INSERT INTO `Return`
-            (
-                return_id,
-                loan_id,
-                return_date,
-                return_status
-            )
-            VALUES (?, ?, ?, 'Pending')
-        ");
-
-        $stmt->execute([
-            $returnId,
-            $loanId,
-            date('Y-m-d')
-        ]);
-
-
-        /*
-        |--------------------------------------------------------------------------
-        | Complete Transaction
-        |--------------------------------------------------------------------------
-        */
-
-        $pdo->commit();
-
-        setSuccess(
-            'Return request submitted successfully. '
-            . 'Your return status is Pending. '
-            . 'Please wait for Admin to inspect and confirm your return.'
-        );
-
-    } catch (PDOException $e) {
-
-        if ($pdo->inTransaction()) {
-            $pdo->rollBack();
-        }
-
-        error_log(
-            'Book return database error: ' . $e->getMessage()
-        );
-
-        setError(
-            'Unable to submit return request. Please try again.'
-        );
-
-    } catch (Exception $e) {
-
-        if ($pdo->inTransaction()) {
-            $pdo->rollBack();
-        }
-
-        setError($e->getMessage());
-    }
-
-    redirect('return_book.php');
-}
-
-
-/*
-|--------------------------------------------------------------------------
-| Get Current User's Active Loans
-|--------------------------------------------------------------------------
-*/
+$pageTitle = 'My Loans';
 
 $stmt = $pdo->prepare("
     SELECT
         l.loan_id,
-        l.book_id,
         l.loan_date,
         l.due_date,
+
+        b.book_id,
         b.title,
         b.author,
-        b.book_status
+        b.book_image_file,
+        b.book_image_file_2,
+        b.book_image_file_3,
+
+        r.return_id,
+        r.return_date,
+        r.return_status,
+
+        p.penalty_id,
+        p.overdue_days,
+        p.penalty_amount,
+        p.penalty_status
 
     FROM Loan l
 
@@ -203,160 +50,186 @@ $stmt = $pdo->prepare("
     LEFT JOIN `Return` r
         ON l.loan_id = r.loan_id
 
-    WHERE l.user_id = ?
-    AND r.return_id IS NULL
-
-    ORDER BY l.loan_id ASC
-");
-
-$stmt->execute([
-    $_SESSION['user_id']
-]);
-
-$activeLoans = $stmt->fetchAll(PDO::FETCH_ASSOC);
-
-
-/*
-|--------------------------------------------------------------------------
-| Get Return History and Penalty Details
-|--------------------------------------------------------------------------
-*/
-
-$stmt = $pdo->prepare("
-    SELECT
-        r.return_id,
-        r.return_date,
-        r.return_status,
-        l.loan_id,
-        l.book_id,
-        b.title,
-        l.due_date,
-        p.penalty_id,
-        p.overdue_days,
-        p.penalty_amount,
-        p.penalty_status,
-        p.payment_date
-
-    FROM `Return` r
-
-    INNER JOIN Loan l
-        ON r.loan_id = l.loan_id
-
-    INNER JOIN Book b
-        ON l.book_id = b.book_id
-
     LEFT JOIN Penalty p
         ON r.return_id = p.return_id
 
     WHERE l.user_id = ?
 
-    ORDER BY r.return_id ASC
+    ORDER BY
+        (r.return_id IS NULL OR r.return_status = 'Pending') DESC,
+        l.loan_date DESC,
+        l.loan_id DESC
 ");
 
-$stmt->execute([
-    $_SESSION['user_id']
-]);
+$stmt->execute([$_SESSION['user_id']]);
 
-$returnHistory = $stmt->fetchAll(PDO::FETCH_ASSOC);
+$loans = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
+
+/*
+|--------------------------------------------------------------------------
+| Summary
+|--------------------------------------------------------------------------
+*/
+
+$onLoan   = 0;
+$overdue  = 0;
+$returned = 0;
+$damaged  = 0;
+$unpaid   = 0.0;
+
+foreach ($loans as $loan) {
+
+    [$label] = loanStatus($loan['return_status'], $loan['due_date']);
+
+    if ($label === 'On Loan') {
+        $onLoan++;
+    } elseif ($label === 'Overdue') {
+        $overdue++;
+    } elseif ($label === 'Damaged') {
+        $damaged++;
+    } else {
+        $returned++;
+    }
+
+    if ($loan['penalty_id'] !== null && $loan['penalty_status'] !== 'Paid') {
+        $unpaid += (float) $loan['penalty_amount'];
+    }
+}
 
 require_once 'includes/header.php';
 
 ?>
 
 <div class="page-header">
-
-    <h1>Return Book Request</h1>
-
-    <p>
-        Submit your book return request.
-        Admin will inspect and confirm the returned book.
-    </p>
-
+    <h1>My Loans</h1>
+    <p>See every book you borrowed and its return status.</p>
 </div>
 
 <?php showMessage(); ?>
 
+<div class="info-note">
+    <?= icon('return') ?>
+    <span>
+        <strong>How to return a book:</strong>
+        bring it to the library counter before the due date.
+        The librarian will check the book and update its status here
+        (Returned, Returned Late or Damaged).
+    </span>
+</div>
+
+<div class="dashboard-grid">
+
+    <div class="dashboard-card">
+        <h3>On Loan</h3>
+        <p class="dashboard-number"><?= e($onLoan) ?></p>
+    </div>
+
+    <div class="dashboard-card">
+        <h3>Overdue</h3>
+        <p class="dashboard-number"><?= e($overdue) ?></p>
+    </div>
+
+    <div class="dashboard-card">
+        <h3>Returned</h3>
+        <p class="dashboard-number"><?= e($returned) ?></p>
+    </div>
+
+    <div class="dashboard-card">
+        <h3>Damaged</h3>
+        <p class="dashboard-number"><?= e($damaged) ?></p>
+    </div>
+
+</div>
+
+<?php if ($unpaid > 0): ?>
+    <div class="alert alert-error">
+        <span>
+            You have unpaid penalties of <strong><?= e(formatCurrency($unpaid)) ?></strong>.
+            Use the <strong>Pay</strong> button below or go to
+            <a href="payment_history.php">Payment History</a>.
+        </span>
+    </div>
+<?php endif; ?>
 
 <section class="content-section">
 
-    <h2>Books Currently Borrowed</h2>
+    <h2>My Borrowed Books</h2>
 
-    <p>
-        Select a borrowed book to submit a return request.
-        Your request will remain Pending until Admin reviews it.
-    </p>
-
-    <?php if (count($activeLoans) > 0): ?>
+    <?php if (count($loans) > 0): ?>
 
         <div class="table-container">
 
             <table>
 
                 <thead>
-
                     <tr>
+                        <th>Photo</th>
+                        <th>Book</th>
                         <th>Loan ID</th>
-                        <th>Book ID</th>
-                        <th>Book Title</th>
                         <th>Loan Date</th>
                         <th>Due Date</th>
-                        <th>Action</th>
+                        <th>Returned On</th>
+                        <th>Status</th>
+                        <th>Penalty</th>
                     </tr>
-
                 </thead>
 
                 <tbody>
 
-                    <?php foreach ($activeLoans as $loan): ?>
+                    <?php foreach ($loans as $loan): ?>
+
+                        <?php
+                        $isOut    = $loan['return_status'] === null || $loan['return_status'] === 'Pending';
+                        $daysLate = 0;
+
+                        if ($isOut && date('Y-m-d') > $loan['due_date']) {
+                            $daysLate = (int) (new DateTime($loan['due_date']))->diff(new DateTime('today'))->days;
+                        }
+                        ?>
 
                         <tr>
 
                             <td>
-                                <?= e($loan['loan_id']) ?>
+                                <?= photoThumb(recordPhotos($loan, 'book_image_file'), $loan['title']) ?>
                             </td>
 
                             <td>
-                                <?= e($loan['book_id']) ?>
+                                <strong><?= e($loan['title']) ?></strong><br>
+                                <small><?= e($loan['author']) ?> · <?= e($loan['book_id']) ?></small>
                             </td>
 
-                            <td>
-                                <?= e($loan['title']) ?>
-                            </td>
+                            <td><?= e($loan['loan_id']) ?></td>
 
-                            <td>
-                                <?= e(formatDate($loan['loan_date'])) ?>
-                            </td>
+                            <td><?= e(formatDate($loan['loan_date'])) ?></td>
 
                             <td>
                                 <?= e(formatDate($loan['due_date'])) ?>
+                                <?php if ($daysLate > 0): ?>
+                                    <br><small style="color:var(--danger);"><?= e($daysLate) ?> day(s) late</small>
+                                <?php endif; ?>
                             </td>
 
                             <td>
+                                <?= $isOut ? '-' : e(formatDate($loan['return_date'])) ?>
+                            </td>
 
-                                <form
-                                    method="POST"
-                                    action="return_book.php"
-                                    data-confirm="Submit this book return request for Admin review?" data-confirm-title="Return Book" data-confirm-ok="Submit Return"
-                                >
+                            <td>
+                                <?= loanStatusBadge($loan['return_status'], $loan['due_date']) ?>
+                            </td>
 
-                                    <?= csrfField() ?>
-
-                                    <input
-                                        type="hidden"
-                                        name="loan_id"
-                                        value="<?= e($loan['loan_id']) ?>"
-                                    >
-
-                                    <button
-                                        type="submit"
-                                        class="btn btn-primary"
-                                    >
-                                        Submit Return Request
-                                    </button>
-
-                                </form>
-
+                            <td>
+                                <?php if ($loan['penalty_id'] === null): ?>
+                                    <?= $isOut ? '-' : '<small>No penalty</small>' ?>
+                                <?php elseif ($loan['penalty_status'] === 'Paid'): ?>
+                                    <?= e(formatCurrency($loan['penalty_amount'])) ?><br>
+                                    <a href="receipt.php?id=<?= e(urlencode($loan['penalty_id'])) ?>"
+                                       class="status status-available">Paid</a>
+                                <?php else: ?>
+                                    <?= e(formatCurrency($loan['penalty_amount'])) ?><br>
+                                    <a href="pay_penalty.php?id=<?= e(urlencode($loan['penalty_id'])) ?>"
+                                       class="btn btn-success btn-sm">Pay</a>
+                                <?php endif; ?>
                             </td>
 
                         </tr>
@@ -372,140 +245,12 @@ require_once 'includes/header.php';
     <?php else: ?>
 
         <p>
-            You currently have no books available for return request.
+            You have not borrowed any books yet.
+            <a href="loan_book.php">Borrow a book</a>.
         </p>
 
     <?php endif; ?>
 
 </section>
-
-
-<section class="content-section">
-
-    <h2>Return History</h2>
-
-    <?php if (count($returnHistory) > 0): ?>
-
-        <div class="table-container">
-
-            <table>
-
-                <thead>
-
-                    <tr>
-                        <th>Return ID</th>
-                        <th>Book ID</th>
-                        <th>Book Title</th>
-                        <th>Return Date</th>
-                        <th>Return Status</th>
-                        <th>Overdue Days</th>
-                        <th>Penalty Amount</th>
-                        <th>Payment Status</th>
-                    </tr>
-
-                </thead>
-
-                <tbody>
-
-                    <?php foreach ($returnHistory as $record): ?>
-
-                        <tr>
-
-                            <td>
-                                <?= e($record['return_id']) ?>
-                            </td>
-
-                            <td>
-                                <?= e($record['book_id']) ?>
-                            </td>
-
-                            <td>
-                                <?= e($record['title']) ?>
-                            </td>
-
-                            <td>
-                                <?= e(formatDate($record['return_date'])) ?>
-                            </td>
-
-                            <td>
-
-                                <?php if (
-                                    ($record['return_status'] ?? 'Pending') === 'Pending'
-                                ): ?>
-
-                                    <span class="status-badge">
-                                        Pending
-                                    </span>
-
-                                <?php else: ?>
-
-                                    <?= e($record['return_status']) ?>
-
-                                <?php endif; ?>
-
-                            </td>
-
-                            <td>
-                                <?= e($record['overdue_days'] ?? 0) ?>
-                            </td>
-
-                            <td>
-                                <?= e(
-                                    formatCurrency(
-                                        $record['penalty_amount'] ?? 0
-                                    )
-                                ) ?>
-                            </td>
-
-                            <td>
-
-                                <?php if (
-                                    ($record['return_status'] ?? 'Pending') === 'Pending'
-                                ): ?>
-
-                                    <span class="status-badge">
-                                        Pending Review
-                                    </span>
-
-                                <?php elseif ($record['penalty_id'] === null): ?>
-
-                                    <span class="status-badge">
-                                        No Penalty
-                                    </span>
-
-                                <?php elseif ($record['penalty_status'] === 'Paid'): ?>
-
-                                    <span class="status-badge status-available">
-                                        Paid
-                                    </span>
-
-                                <?php else: ?>
-
-                                    <span class="status-badge status-unavailable">
-                                        Unpaid
-                                    </span>
-
-                                <?php endif; ?>
-
-                            </td>
-
-                        </tr>
-
-                    <?php endforeach; ?>
-
-                </tbody>
-
-            </table>
-
-        </div>
-
-    <?php else: ?>
-
-        <p>No return history available.</p>
-
-    <?php endif; ?>
-
-</section>
-
 
 <?php require_once 'includes/footer.php'; ?>

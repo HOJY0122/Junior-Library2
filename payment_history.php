@@ -10,19 +10,6 @@ $userId = $_SESSION['user_id'];
 
 /*
 |--------------------------------------------------------------------------
-| Stripe Payment Cancelled
-|--------------------------------------------------------------------------
-| Payments are handled by stripe_checkout.php and payment_success.php.
-| Stripe sends the user back here with ?payment=cancelled if they cancel.
-*/
-
-if (($_GET['payment'] ?? '') === 'cancelled') {
-    setError('Payment cancelled. You have not been charged.');
-    redirect('payment_history.php');
-}
-
-/*
-|--------------------------------------------------------------------------
 | Retrieve User Penalty Records
 |--------------------------------------------------------------------------
 */
@@ -191,21 +178,10 @@ require_once 'includes/header.php';
 
                                 <?php if ($penalty['penalty_status'] === 'Unpaid'): ?>
 
-                                    <form method="POST"
-                                          action="stripe_checkout.php">
-
-                                        <?= csrfField() ?>
-
-                                        <input type="hidden"
-                                               name="penalty_id"
-                                               value="<?= e($penalty['penalty_id']) ?>">
-
-                                        <button type="submit"
-                                                class="btn btn-success">
-                                            <?= icon('card') ?> Pay with Card
-                                        </button>
-
-                                    </form>
+                                    <a href="pay_penalty.php?id=<?= e(urlencode($penalty['penalty_id'])) ?>"
+                                       class="btn btn-success">
+                                        <?= icon('card') ?> Pay with Card
+                                    </a>
 
                                 <?php else: ?>
 
