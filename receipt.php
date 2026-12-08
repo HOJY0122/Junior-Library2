@@ -41,7 +41,6 @@ $stmt = $pdo->prepare("
         p.penalty_id,
         p.overdue_days,
         p.penalty_amount,
-        p.processing_fee,
         p.penalty_status,
         p.payment_date,
         p.payment_method,
@@ -114,8 +113,7 @@ if ($hasCardInfo) {
 
 $overdueDays   = (int) $receipt['overdue_days'];
 $penaltyAmount = (float) $receipt['penalty_amount'];
-$processingFee = (float) ($receipt['processing_fee'] ?? 0);
-$totalAmount   = $penaltyAmount + $processingFee;
+$totalAmount   = $penaltyAmount;
 $penaltyPerDay = (float) appConfig('penalty_per_day', 1.00);
 
 // Split the total into its parts so the receipt explains the charge.
@@ -146,13 +144,6 @@ if ($receipt['return_status'] === 'Damaged') {
     ];
 }
 
-if ($processingFee > 0) {
-    $lineItems[] = [
-        'Card processing fee',
-        'Online card payment',
-        $processingFee,
-    ];
-}
 
 require_once 'includes/header.php';
 ?>
