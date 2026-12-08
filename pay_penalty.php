@@ -227,8 +227,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'amount'               => $amountInSen,
                 'currency'             => $stripe['currency'] ?? 'myr',
                 'payment_method'       => $testCard,
-                'payment_method_types' => ['card'],
                 'confirm'              => true,
+                // Payment methods are managed by Stripe ("dynamic payment
+                // methods"). We charge on the server with no redirect page,
+                // so redirect-based methods (e.g. FPX) are switched off.
+                'automatic_payment_methods' => [
+                    'enabled'         => true,
+                    'allow_redirects' => 'never',
+                ],
                 'description'          => 'Library penalty ' . $penalty['penalty_id'] . ' - ' . $penalty['title'],
                 'metadata'             => [
                     'penalty_id' => $penalty['penalty_id'],
