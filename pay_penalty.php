@@ -18,16 +18,10 @@ requireLogin();
 | 3. In ONE transaction: deduct the card balance and mark the penalty Paid.
 | 4. Redirect to the receipt.
 |
-| An optional card processing fee can be set in config/app.php
-| (card_processing_fee). It is 0.00 now, so no fee is charged.
-|
 | The amount always comes from the database, never from the form.
 */
 
 $pageTitle = 'Pay Penalty';
-
-// Card processing fee (config/app.php), added on top of the penalty.
-$processingFee = round((float) appConfig('card_processing_fee', 1.50), 2);
 
 $userId    = $_SESSION['user_id'];
 $penaltyId = trim($_GET['id'] ?? $_POST['penalty_id'] ?? '');
@@ -159,7 +153,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         $amount = (float) $penalty['penalty_amount'];
-        $total  = $amount + $processingFee;
 
 
         /*
@@ -202,7 +195,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             throw new Exception('Payment declined: this card has expired.');
         }
 
-        if ((float) $card['card_balance'] < $total) {
+        if ((float) $card['card_balance'] < $amount) {
             throw new Exception('Payment declined: insufficient card balance.');
         }
 
@@ -219,20 +212,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             WHERE card_id = ?
         ");
 
-        $stmt->execute([$total, $card['card_id']]);
+        $stmt->execute([$amount, $card['card_id']]);
 
         $stmt = $pdo->prepare("
             UPDATE Penalty
             SET penalty_status = 'Paid',
                 payment_date = CURDATE(),
                 payment_method = 'Card',
-                processing_fee = ?,
                 card_id = ?
             WHERE penalty_id = ?
             AND penalty_status = 'Unpaid'
         ");
 
-        $stmt->execute([$processingFee, $card['card_id'], $penalty['penalty_id']]);
+        $stmt->execute([$card['card_id'], $penalty['penalty_id']]);
 
         if ($stmt->rowCount() !== 1) {
             throw new Exception('Unable to record the payment. Please try again.');
@@ -241,7 +233,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $pdo->commit();
 
         setSuccess(
-            'Payment successful. ' . formatCurrency($total)
+            'Payment successful. ' . formatCurrency($amount)
             . ' was charged to ' . $card['card_brand'] . ' card ending ' . substr($cardNumber, -4) . '.'
         );
 
@@ -304,32 +296,10 @@ require_once 'includes/header.php';
             </div>
         </dl>
 
-        <?php if ($processingFee > 0): ?>
-        <dl class="pay-summary-list">
-            <div>
-                <dt>Penalty</dt>
-                <dd><?= e(formatCurrency($penalty['penalty_amount'])) ?></dd>
-            </div>
-            <div>
-                <dt>Card processing fee</dt>
-                <dd><?= e(formatCurrency($processingFee)) ?></dd>
-            </div>
-        </dl>
-
-        <div class="pay-total">
-            <span>Total to pay</span>
-            <strong><?= e(formatCurrency($penalty['penalty_amount'] + $processingFee)) ?></strong>
-        </div>
-
-        <p class="pay-fee-note">
-            <small>No processing fee if you pay at the library counter.</small>
-        </p>
-        <?php else: ?>
         <div class="pay-total">
             <span>Amount to pay</span>
             <strong><?= e(formatCurrency($penalty['penalty_amount'])) ?></strong>
         </div>
-        <?php endif; ?>
 
     </section>
 
@@ -356,7 +326,7 @@ require_once 'includes/header.php';
 
         <form method="POST"
               action="pay_penalty.php?id=<?= e(urlencode($penalty['penalty_id'])) ?>"
-              data-confirm="Pay <?= e(formatCurrency($penalty['penalty_amount'] + $processingFee)) ?> <?= $processingFee > 0 ? '(incl. ' . e(formatCurrency($processingFee)) . ' processing fee) ' : '' ?>now with this card?"
+              data-confirm="Pay <?= e(formatCurrency($penalty['penalty_amount'])) ?> now with this card?"
               data-confirm-title="Confirm Payment"
               data-confirm-ok="Pay Now"
               autocomplete="off">
@@ -423,7 +393,7 @@ require_once 'includes/header.php';
 
             <div class="pay-actions">
                 <button type="submit" class="btn btn-success">
-                    <?= icon('card') ?> Pay <?= e(formatCurrency($penalty['penalty_amount'] + $processingFee)) ?>
+                    <?= icon('card') ?> Pay <?= e(formatCurrency($penalty['penalty_amount'])) ?>
                 </button>
 
                 <a href="payment_history.php" class="btn btn-secondary">

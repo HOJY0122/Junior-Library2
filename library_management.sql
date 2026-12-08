@@ -553,10 +553,10 @@ WHERE `card_id` NOT IN ('C0001','C0002','C0003','C0004','C0005','C0006','C0007')
 AND `card_id` NOT IN (SELECT `card_id` FROM `penalty` WHERE `card_id` IS NOT NULL);
 
 
--- 3. Penalty: optional card fee, no Stripe columns -----------------------
+-- 3. Penalty: no Stripe columns, no processing fee -----------------------
 
 ALTER TABLE `penalty`
-  ADD COLUMN IF NOT EXISTS `processing_fee` decimal(10,2) NOT NULL DEFAULT 0.00 AFTER `penalty_amount`,
+  DROP COLUMN IF EXISTS `processing_fee`,
   DROP COLUMN IF EXISTS `stripe_payment_intent`,
   DROP COLUMN IF EXISTS `stripe_receipt_url`,
   DROP COLUMN IF EXISTS `stripe_session_id`;
