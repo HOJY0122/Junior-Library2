@@ -46,6 +46,7 @@ $stmt = $pdo->prepare("
         p.payment_date,
         p.payment_method,
         p.stripe_payment_intent,
+        p.stripe_receipt_url,
         c.card_number,
         c.card_holder,
         c.card_brand,
@@ -162,8 +163,8 @@ require_once 'includes/header.php';
 
 <div class="receipt-actions no-print">
 
-    <a href="payment_history.php" class="btn btn-secondary">
-        <?= icon('arrow-left') ?> Back to Payment History
+    <a href="payment_history.php" class="btn btn-secondary" title="Back to Payment History">
+        <?= icon('arrow-left') ?> Back
     </a>
 
     <div class="btn-group">
@@ -175,6 +176,15 @@ require_once 'includes/header.php';
                     aria-controls="receiptCard">
                 <?= icon('card') ?> <span>Show Card</span>
             </button>
+        <?php endif; ?>
+
+        <?php if (!empty($receipt['stripe_receipt_url'])): ?>
+            <a href="<?= e($receipt['stripe_receipt_url']) ?>"
+               class="btn btn-outline"
+               target="_blank"
+               rel="noopener">
+                <?= icon('receipt') ?> <span>Online Receipt</span>
+            </a>
         <?php endif; ?>
 
         <button type="button" class="btn btn-primary" onclick="printReceipt();">
