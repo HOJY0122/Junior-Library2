@@ -66,7 +66,7 @@ $menuGroups = [
     'Library' => [
         ['books.php', 'Browse Books', 'books', []],
         ['loan_book.php', 'Loan Book', 'loan', []],
-        ['return_book.php', 'Return Book', 'return', []],
+        ['return_book.php', 'My Loans', 'return', []],
         ['favourite_list.php', 'My Favourites', 'heart', []],
         ['payment_history.php', 'Payment History', 'receipt', ['receipt.php']],
     ],
@@ -81,7 +81,7 @@ if ($userRole === 'Admin') {
         ['user_management.php', 'Users', 'users', []],
         ['admin_management.php', 'Admins & Roles', 'shield', []],
         ['book_management.php', 'Manage Books', 'book', ['edit_book.php']],
-        ['admin_return_review.php', 'Return Review', 'clipboard', []],
+        ['admin_return_review.php', 'Book Returns', 'clipboard', []],
         ['facility_management.php', 'Manage Facilities', 'building', []],
         ['admin_facility_booking.php', 'Facility Bookings', 'calendar', []],
         ['admin_facility_issues.php', 'Facility Issues', 'tool', []],
@@ -111,9 +111,9 @@ $menuGroups['Account'] = [
     <link rel="manifest" href="manifest.webmanifest">
     <meta name="theme-color" content="#1b2d45">
 
-    <link rel="stylesheet" href="assets/css/style.css?v=9">
+    <link rel="stylesheet" href="assets/css/style.css?v=10">
 
-    <script src="assets/js/script.js?v=3" defer></script>
+    <script src="assets/js/script.js?v=4" defer></script>
 
 </head>
 
