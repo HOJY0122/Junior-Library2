@@ -6,6 +6,13 @@ require_once 'includes/icons.php';
 
 requireLogin();
 
+// Never keep this page in the browser cache: after paying, the Back button
+// must load it again from the server (which then shows the receipt instead
+// of the card form), so the same penalty can never be paid twice.
+header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+header('Pragma: no-cache');
+header('Expires: 0');
+
 /*
 |--------------------------------------------------------------------------
 | Pay Penalty with Card
@@ -74,7 +81,11 @@ if (!$penalty) {
 }
 
 if ($penalty['penalty_status'] === 'Paid') {
-    setSuccess('This penalty has already been paid.');
+    // Back button / refresh / second tab after paying: show the receipt,
+    // never the card form again.
+    setSuccess($_SERVER['REQUEST_METHOD'] === 'POST'
+        ? 'This penalty has already been paid. No second payment was made.'
+        : 'This penalty has already been paid.');
     redirect('receipt.php?id=' . urlencode($penalty['penalty_id']));
 }
 
@@ -149,7 +160,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         if ($penalty['penalty_status'] === 'Paid') {
-            throw new Exception('This penalty has already been paid.');
+            // Form sent again (Back button, refresh, double click):
+            // do NOT charge again, just show the existing receipt.
+            $pdo->rollBack();
+            setSuccess('This penalty has already been paid. No second payment was made.');
+            redirect('receipt.php?id=' . urlencode($penalty['penalty_id']));
         }
 
         $amount = (float) $penalty['penalty_amount'];
@@ -408,6 +423,15 @@ require_once 'includes/header.php';
 </div>
 
 <script>
+// Back button after paying: if the browser shows this page from its
+// memory (back/forward cache), reload it so the server can send the user
+// to the receipt instead of showing the card form again.
+window.addEventListener('pageshow', function (event) {
+    if (event.persisted) {
+        window.location.reload();
+    }
+});
+
 // Card form helpers: format as you type and update the card preview.
 (function () {
     const number = document.getElementById('card_number');
