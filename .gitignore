@@ -1,1 +1,2 @@
+# Old Stripe key file (Stripe is no longer used). Never commit it.
 config/stripe.php

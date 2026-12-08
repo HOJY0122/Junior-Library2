@@ -3,7 +3,6 @@
 require_once 'config/database.php';
 require_once 'includes/functions.php';
 require_once 'includes/icons.php';
-require_once 'includes/stripe.php';
 
 requireLogin();
 
@@ -15,14 +14,12 @@ requireLogin();
 |
 | 1. The user types the card details on THIS page.
 | 2. PHP looks the card up in the payment_card table (DATABASE) and checks
-|    holder name, expiry date, CVV and status (Active / Blocked).
-| 3. All OK: PHP sends THE SAME CARD to Stripe (sandbox / test mode) and
-|    charges it. Stripe approves or declines it (e.g. insufficient funds).
-| 4. Approved: mark the penalty Paid, save Stripe's payment ID and receipt
-|    link, and open our receipt (with a button to Stripe's receipt page).
+|    holder name, expiry date, CVV, status (Active / Blocked) and balance.
+| 3. In ONE transaction: deduct the card balance and mark the penalty Paid.
+| 4. Redirect to the receipt.
 |
-| A card processing fee (config/app.php, RM 1.50) is added to every card
-| payment, so even a small penalty is above Stripe's RM 2.00 minimum.
+| An optional card processing fee can be set in config/app.php
+| (card_processing_fee). It is 0.00 now, so no fee is charged.
 |
 | The amount always comes from the database, never from the form.
 */
@@ -205,78 +202,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             throw new Exception('Payment declined: this card has expired.');
         }
 
-        /*
-        |------------------------------------------------------------------
-        | 4. Charge the same card through Stripe (sandbox)
-        |------------------------------------------------------------------
-        */
-
-        $stripe = stripeConfig();
-
-        $amountInSen = toStripeAmount($amount);
-        $feeInSen    = toStripeAmount($processingFee);
-        $minInSen    = toStripeAmount($stripe['min_amount'] ?? 2.00);
-
-        if ($amountInSen + $feeInSen < $minInSen) {
-            throw new Exception(
-                'Card payment needs at least ' . formatCurrency($stripe['min_amount'] ?? 2.00)
-                . ' in total. Please pay this penalty at the library counter.'
-            );
+        if ((float) $card['card_balance'] < $total) {
+            throw new Exception('Payment declined: insufficient card balance.');
         }
-
-        // Stripe's test card for this sandbox card number
-        // (e.g. 4242 4242 4242 4242 -> pm_card_visa).
-        $testCard = stripeTestPaymentMethod($cardNumber);
-
-        if ($testCard === null) {
-            throw new Exception('Payment declined: this card cannot be used in test mode.');
-        }
-
-        $email = currentUser()['email'] ?? '';
-
-        try {
-            $intent = \Stripe\PaymentIntent::create(array_filter([
-                'amount'         => $amountInSen + $feeInSen,
-                'currency'       => $stripe['currency'] ?? 'myr',
-                'payment_method' => $testCard,
-                'confirm'        => true,
-                // Charged here on the server, no redirect page needed.
-                'automatic_payment_methods' => [
-                    'enabled'         => true,
-                    'allow_redirects' => 'never',
-                ],
-                'description' => 'Library penalty ' . $penalty['penalty_id'] . ' - ' . $penalty['title']
-                    . ' (incl. ' . formatCurrency($processingFee) . ' processing fee)',
-                'receipt_email' => $email !== '' ? $email : null,
-                'metadata'    => [
-                    'penalty_id'     => $penalty['penalty_id'],
-                    'user_id'        => (string) $userId,
-                    'card_id'        => $card['card_id'],
-                    'penalty_amount' => number_format($amount, 2, '.', ''),
-                    'processing_fee' => number_format($processingFee, 2, '.', ''),
-                ],
-                'expand' => ['latest_charge'],
-            ], fn($value) => $value !== null));
-        } catch (\Stripe\Exception\CardException $declined) {
-            // Stripe sandbox said no, e.g. "Your card has insufficient funds."
-            throw new Exception('Payment declined: ' . $declined->getError()->message);
-        }
-
-        if ($intent->status !== 'succeeded') {
-            throw new Exception('Payment was not completed. Please try another card.');
-        }
-
-        // Stripe's own receipt page for this payment.
-        $receiptUrl = is_object($intent->latest_charge ?? null)
-            ? ($intent->latest_charge->receipt_url ?? null)
-            : null;
 
 
         /*
         |------------------------------------------------------------------
-        | 5. Mark the penalty Paid
+        | 4. Deduct the balance and mark the penalty Paid
         |------------------------------------------------------------------
         */
+
+        $stmt = $pdo->prepare("
+            UPDATE payment_card
+            SET card_balance = card_balance - ?
+            WHERE card_id = ?
+        ");
+
+        $stmt->execute([$total, $card['card_id']]);
 
         $stmt = $pdo->prepare("
             UPDATE Penalty
@@ -284,20 +227,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 payment_date = CURDATE(),
                 payment_method = 'Card',
                 processing_fee = ?,
-                card_id = ?,
-                stripe_payment_intent = ?,
-                stripe_receipt_url = ?
+                card_id = ?
             WHERE penalty_id = ?
             AND penalty_status = 'Unpaid'
         ");
 
-        $stmt->execute([
-            $processingFee,
-            $card['card_id'],
-            $intent->id,
-            $receiptUrl,
-            $penalty['penalty_id'],
-        ]);
+        $stmt->execute([$processingFee, $card['card_id'], $penalty['penalty_id']]);
 
         if ($stmt->rowCount() !== 1) {
             throw new Exception('Unable to record the payment. Please try again.');
@@ -320,18 +255,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         error_log('Card payment error: ' . $e->getMessage());
 
-        if (isset($intent) && $intent->status === 'succeeded') {
-            // Charged, but saving failed: keep the reference so the
-            // librarian can mark it paid by hand.
-            error_log('PAID BUT NOT SAVED: ' . $penaltyId . ' ' . $intent->id);
-            setError(
-                'Your card was charged but the payment could not be saved. '
-                . 'Please show this reference at the counter: ' . $intent->id
-            );
-        } elseif ($e instanceof PDOException) {
+        if ($e instanceof PDOException) {
             setError('Database error. The payment was not processed.');
-        } elseif ($e instanceof \Stripe\Exception\ApiErrorException) {
-            setError('Payment service error: ' . $e->getMessage());
         } else {
             setError($e->getMessage());
         }
@@ -379,6 +304,7 @@ require_once 'includes/header.php';
             </div>
         </dl>
 
+        <?php if ($processingFee > 0): ?>
         <dl class="pay-summary-list">
             <div>
                 <dt>Penalty</dt>
@@ -398,6 +324,12 @@ require_once 'includes/header.php';
         <p class="pay-fee-note">
             <small>No processing fee if you pay at the library counter.</small>
         </p>
+        <?php else: ?>
+        <div class="pay-total">
+            <span>Amount to pay</span>
+            <strong><?= e(formatCurrency($penalty['penalty_amount'])) ?></strong>
+        </div>
+        <?php endif; ?>
 
     </section>
 
@@ -424,7 +356,7 @@ require_once 'includes/header.php';
 
         <form method="POST"
               action="pay_penalty.php?id=<?= e(urlencode($penalty['penalty_id'])) ?>"
-              data-confirm="Pay <?= e(formatCurrency($penalty['penalty_amount'] + $processingFee)) ?> (incl. <?= e(formatCurrency($processingFee)) ?> processing fee) with this card?"
+              data-confirm="Pay <?= e(formatCurrency($penalty['penalty_amount'] + $processingFee)) ?> <?= $processingFee > 0 ? '(incl. ' . e(formatCurrency($processingFee)) . ' processing fee) ' : '' ?>now with this card?"
               data-confirm-title="Confirm Payment"
               data-confirm-ok="Pay Now"
               autocomplete="off">
@@ -484,8 +416,8 @@ require_once 'includes/header.php';
             <div class="info-note">
                 <?= icon('card') ?>
                 <span>
-                    Your card is checked, then charged securely through <strong>Stripe</strong>.
-                    You will get a receipt right after paying.
+                    Your card details are checked against the bank records and the amount
+                    is deducted from the card balance. You will get a receipt right after paying.
                 </span>
             </div>
 

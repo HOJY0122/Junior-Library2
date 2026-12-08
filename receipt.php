@@ -45,8 +45,6 @@ $stmt = $pdo->prepare("
         p.penalty_status,
         p.payment_date,
         p.payment_method,
-        p.stripe_payment_intent,
-        p.stripe_receipt_url,
         c.card_number,
         c.card_holder,
         c.card_brand,
@@ -178,15 +176,6 @@ require_once 'includes/header.php';
             </button>
         <?php endif; ?>
 
-        <?php if (!empty($receipt['stripe_receipt_url'])): ?>
-            <a href="<?= e($receipt['stripe_receipt_url']) ?>"
-               class="btn btn-outline"
-               target="_blank"
-               rel="noopener">
-                <?= icon('receipt') ?> <span>Online Receipt</span>
-            </a>
-        <?php endif; ?>
-
         <button type="button" class="btn btn-primary" onclick="printReceipt();">
             <?= icon('printer') ?> Print / Save as PDF
         </button>
@@ -227,10 +216,6 @@ require_once 'includes/header.php';
             <dt>Amount Charged</dt>
             <dd><?= e(formatCurrency($totalAmount)) ?></dd>
 
-            <?php if (!empty($receipt['stripe_payment_intent'])): ?>
-                <dt>Transaction ID</dt>
-                <dd><code><?= e($receipt['stripe_payment_intent']) ?></code></dd>
-            <?php endif; ?>
         </dl>
 
     </section>
