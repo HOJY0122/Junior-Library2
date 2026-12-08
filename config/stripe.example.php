@@ -17,6 +17,7 @@ return [
     // Malaysian Ringgit. Stripe amounts are in sen (RM 1.00 = 100).
     'currency'   => 'myr',
 
-    // Stripe will not charge less than RM 2.00 in MYR.
+    // Stripe will not charge less than RM 2.00 in MYR. Smaller penalties
+    // are paid by card without going to Stripe (database check only).
     'min_amount' => 2.00,
 ];

@@ -9,12 +9,11 @@
 | How a card payment works (pay_penalty.php):
 |   1. The user types the card on OUR page.
 |   2. We check the card against the payment_card table (database).
-|   3. We charge it through Stripe (sandbox / test mode).
+|   3. We redirect the user to Stripe Checkout (sandbox / test mode) to pay.
+|   4. payment_success.php checks the result with Stripe.
 |
-| Stripe does not let a server send raw card numbers. In test mode Stripe
-| gives a ready-made test card for each sandbox card number (for example
-| 4242 4242 4242 4242 = "pm_card_visa"), so we pass that to Stripe.
-| A real shop would use Stripe Elements on the page instead.
+| Only Stripe sandbox card numbers can be paid in test mode, so the dummy
+| cards use them (see stripeTestPaymentMethod() below).
 */
 
 require_once __DIR__ . '/../vendor/autoload.php';
@@ -102,5 +101,21 @@ if (!function_exists('cardBrand')) {
         }
 
         return 'Card';
+    }
+}
+
+if (!function_exists('appBaseUrl')) {
+    /**
+     * Full URL of this app's folder, e.g. http://localhost/library
+     * (used for Stripe's success / cancel links).
+     */
+    function appBaseUrl(): string
+    {
+        $isHttps = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
+        $scheme  = $isHttps ? 'https' : 'http';
+        $host    = $_SERVER['HTTP_HOST'] ?? 'localhost';
+        $folder  = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '')), '/');
+
+        return $scheme . '://' . $host . $folder;
     }
 }
