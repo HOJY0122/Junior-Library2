@@ -697,7 +697,8 @@ button:disabled {
     background: #e2e7ef;
 }
 
-.btn-outline {
+.btn-outline,
+button.btn-outline {
     background: transparent;
     color: var(--primary);
     border-color: var(--primary);

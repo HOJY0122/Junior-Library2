@@ -1,5 +1,5 @@
 -- =====================================================================
--- Card processing fee - run AFTER stripe_checkout_update.sql
+-- Card processing fee - run AFTER stripe_card_update.sql
 -- =====================================================================
 -- Run this ONCE on an existing database (phpMyAdmin -> SQL tab).
 -- A fresh import of library_management.sql already includes it.
