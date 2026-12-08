@@ -22,6 +22,9 @@ requireLogin();
 | 4. Stripe sends the user back to payment_success.php, which asks Stripe
 |    if it was really paid, marks the penalty Paid and opens the receipt.
 |
+| Amounts below Stripe's minimum (RM 2.00 for MYR) cannot be charged on
+| Stripe, so after the database check they are marked Paid straight away.
+|
 | The amount always comes from the database, never from the form.
 */
 
@@ -215,11 +218,37 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $amountInSen = toStripeAmount($amount);
         $minInSen    = toStripeAmount($stripe['min_amount'] ?? 2.00);
 
+        /*
+        | Small amount (below Stripe's minimum, RM 2.00 for MYR):
+        | Stripe refuses to charge it, so the card checked above (database)
+        | is accepted directly and the penalty is marked Paid here.
+        */
         if ($amountInSen < $minInSen) {
-            throw new Exception(
-                'Card payment needs at least ' . formatCurrency($stripe['min_amount'] ?? 2.00)
-                . '. Please pay this penalty at the library counter.'
+
+            $stmt = $pdo->prepare("
+                UPDATE Penalty
+                SET penalty_status = 'Paid',
+                    payment_date = CURDATE(),
+                    payment_method = 'Card',
+                    card_id = ?
+                WHERE penalty_id = ?
+                AND penalty_status = 'Unpaid'
+            ");
+
+            $stmt->execute([$card['card_id'], $penalty['penalty_id']]);
+
+            if ($stmt->rowCount() !== 1) {
+                throw new Exception('Unable to record the payment. Please try again.');
+            }
+
+            $pdo->commit();
+
+            setSuccess(
+                'Payment successful. ' . formatCurrency($amount)
+                . ' was paid with ' . $card['card_brand'] . ' card ending ' . substr($cardNumber, -4) . '.'
             );
+
+            redirect('receipt.php?id=' . urlencode($penalty['penalty_id']));
         }
 
         // Only Stripe sandbox card numbers work in test mode.
