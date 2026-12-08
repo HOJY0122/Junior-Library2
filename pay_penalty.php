@@ -22,13 +22,16 @@ requireLogin();
 | 4. Stripe sends the user back to payment_success.php, which asks Stripe
 |    if it was really paid, marks the penalty Paid and opens the receipt.
 |
-| Amounts below Stripe's minimum (RM 2.00 for MYR) cannot be charged on
-| Stripe, so after the database check they are marked Paid straight away.
+| A card processing fee (config/app.php, RM 1.50) is added to every card
+| payment, so even a small penalty is above Stripe's RM 2.00 minimum.
 |
 | The amount always comes from the database, never from the form.
 */
 
 $pageTitle = 'Pay Penalty';
+
+// Card processing fee (config/app.php), added on top of the penalty.
+$processingFee = round((float) appConfig('card_processing_fee', 1.50), 2);
 
 $userId    = $_SESSION['user_id'];
 $penaltyId = trim($_GET['id'] ?? $_POST['penalty_id'] ?? '');
@@ -165,6 +168,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         $amount = (float) $penalty['penalty_amount'];
+        $total  = $amount + $processingFee;
 
 
         /*
@@ -216,39 +220,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $stripe = stripeConfig();
 
         $amountInSen = toStripeAmount($amount);
+        $feeInSen    = toStripeAmount($processingFee);
         $minInSen    = toStripeAmount($stripe['min_amount'] ?? 2.00);
 
-        /*
-        | Small amount (below Stripe's minimum, RM 2.00 for MYR):
-        | Stripe refuses to charge it, so the card checked above (database)
-        | is accepted directly and the penalty is marked Paid here.
-        */
-        if ($amountInSen < $minInSen) {
-
-            $stmt = $pdo->prepare("
-                UPDATE Penalty
-                SET penalty_status = 'Paid',
-                    payment_date = CURDATE(),
-                    payment_method = 'Card',
-                    card_id = ?
-                WHERE penalty_id = ?
-                AND penalty_status = 'Unpaid'
-            ");
-
-            $stmt->execute([$card['card_id'], $penalty['penalty_id']]);
-
-            if ($stmt->rowCount() !== 1) {
-                throw new Exception('Unable to record the payment. Please try again.');
-            }
-
-            $pdo->commit();
-
-            setSuccess(
-                'Payment successful. ' . formatCurrency($amount)
-                . ' was paid with ' . $card['card_brand'] . ' card ending ' . substr($cardNumber, -4) . '.'
+        if ($amountInSen + $feeInSen < $minInSen) {
+            throw new Exception(
+                'Card payment needs at least ' . formatCurrency($stripe['min_amount'] ?? 2.00)
+                . ' in total. Please pay this penalty at the library counter.'
             );
-
-            redirect('receipt.php?id=' . urlencode($penalty['penalty_id']));
         }
 
         // Only Stripe sandbox card numbers work in test mode.
@@ -277,24 +256,40 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $baseUrl = appBaseUrl();
 
         $metadata = [
-            'penalty_id' => $penalty['penalty_id'],
-            'user_id'    => (string) $userId,
-            'card_id'    => $card['card_id'],
+            'penalty_id'     => $penalty['penalty_id'],
+            'user_id'        => (string) $userId,
+            'card_id'        => $card['card_id'],
+            'processing_fee' => number_format($processingFee, 2, '.', ''),
         ];
 
-        $sessionParams = [
-            'mode'       => 'payment',
-            'line_items' => [[
+        $lineItems = [[
+            'quantity'   => 1,
+            'price_data' => [
+                'currency'     => $stripe['currency'] ?? 'myr',
+                'unit_amount'  => $amountInSen,
+                'product_data' => [
+                    'name'        => 'Library Penalty ' . $penalty['penalty_id'],
+                    'description' => 'Book: ' . $penalty['title'],
+                ],
+            ],
+        ]];
+
+        if ($feeInSen > 0) {
+            $lineItems[] = [
                 'quantity'   => 1,
                 'price_data' => [
                     'currency'     => $stripe['currency'] ?? 'myr',
-                    'unit_amount'  => $amountInSen,
+                    'unit_amount'  => $feeInSen,
                     'product_data' => [
-                        'name'        => 'Library Penalty ' . $penalty['penalty_id'],
-                        'description' => 'Book: ' . $penalty['title'],
+                        'name' => 'Card processing fee',
                     ],
                 ],
-            ]],
+            ];
+        }
+
+        $sessionParams = [
+            'mode'       => 'payment',
+            'line_items' => $lineItems,
             'metadata'            => $metadata,
             'payment_intent_data' => [
                 'description' => 'Library penalty ' . $penalty['penalty_id'] . ' - ' . $penalty['title'],
@@ -392,10 +387,25 @@ require_once 'includes/header.php';
             </div>
         </dl>
 
+        <dl class="pay-summary-list">
+            <div>
+                <dt>Penalty</dt>
+                <dd><?= e(formatCurrency($penalty['penalty_amount'])) ?></dd>
+            </div>
+            <div>
+                <dt>Card processing fee</dt>
+                <dd><?= e(formatCurrency($processingFee)) ?></dd>
+            </div>
+        </dl>
+
         <div class="pay-total">
-            <span>Amount to pay</span>
-            <strong><?= e(formatCurrency($penalty['penalty_amount'])) ?></strong>
+            <span>Total to pay</span>
+            <strong><?= e(formatCurrency($penalty['penalty_amount'] + $processingFee)) ?></strong>
         </div>
+
+        <p class="pay-fee-note">
+            <small>No processing fee if you pay at the library counter.</small>
+        </p>
 
     </section>
 
@@ -422,7 +432,7 @@ require_once 'includes/header.php';
 
         <form method="POST"
               action="pay_penalty.php?id=<?= e(urlencode($penalty['penalty_id'])) ?>"
-              data-confirm="Your card details will be checked, then you will go to Stripe's secure page to pay <?= e(formatCurrency($penalty['penalty_amount'])) ?>. Continue?"
+              data-confirm="Your card details will be checked, then you will go to Stripe's secure page to pay <?= e(formatCurrency($penalty['penalty_amount'] + $processingFee)) ?> (incl. <?= e(formatCurrency($processingFee)) ?> processing fee). Continue?"
               data-confirm-title="Continue to Payment"
               data-confirm-ok="Continue"
               autocomplete="off">
@@ -489,7 +499,7 @@ require_once 'includes/header.php';
 
             <div class="pay-actions">
                 <button type="submit" class="btn btn-success">
-                    <?= icon('card') ?> Continue to Pay <?= e(formatCurrency($penalty['penalty_amount'])) ?>
+                    <?= icon('card') ?> Continue to Pay <?= e(formatCurrency($penalty['penalty_amount'] + $processingFee)) ?>
                 </button>
 
                 <a href="payment_history.php" class="btn btn-secondary">

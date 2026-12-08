@@ -41,6 +41,7 @@ $stmt = $pdo->prepare("
         p.penalty_id,
         p.overdue_days,
         p.penalty_amount,
+        p.processing_fee,
         p.penalty_status,
         p.payment_date,
         p.payment_method,
@@ -113,7 +114,9 @@ if ($hasCardInfo) {
 }
 
 $overdueDays   = (int) $receipt['overdue_days'];
-$totalAmount   = (float) $receipt['penalty_amount'];
+$penaltyAmount = (float) $receipt['penalty_amount'];
+$processingFee = (float) ($receipt['processing_fee'] ?? 0);
+$totalAmount   = $penaltyAmount + $processingFee;
 $penaltyPerDay = (float) appConfig('penalty_per_day', 1.00);
 
 // Split the total into its parts so the receipt explains the charge.
@@ -121,7 +124,7 @@ $lineItems = [];
 
 if ($receipt['return_status'] === 'Damaged') {
     $overdueCharge = $overdueDays * $penaltyPerDay;
-    $damageCharge  = $totalAmount - $overdueCharge;
+    $damageCharge  = $penaltyAmount - $overdueCharge;
 
     $lineItems[] = [
         'Damaged book compensation',
@@ -140,7 +143,15 @@ if ($receipt['return_status'] === 'Damaged') {
     $lineItems[] = [
         'Overdue penalty',
         $overdueDays . ' day(s) late: ' . $receipt['title'] . ' (' . $receipt['book_id'] . ')',
-        $totalAmount,
+        $penaltyAmount,
+    ];
+}
+
+if ($processingFee > 0) {
+    $lineItems[] = [
+        'Card processing fee',
+        'Online card payment',
+        $processingFee,
     ];
 }
 
