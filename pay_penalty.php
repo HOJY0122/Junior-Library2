@@ -3,6 +3,7 @@
 require_once 'config/database.php';
 require_once 'includes/functions.php';
 require_once 'includes/icons.php';
+require_once 'includes/stripe.php';
 
 requireLogin();
 
@@ -12,11 +13,13 @@ requireLogin();
 |--------------------------------------------------------------------------
 | pay_penalty.php?id=P0001
 |
-| 1. The user types the card details.
+| 1. The user types the card details on THIS page.
 | 2. PHP looks the card up in the payment_card table (DATABASE) and checks
-|    holder name, expiry date, CVV, status and balance.
-| 3. In ONE transaction: deduct the card balance and mark the penalty Paid.
-| 4. Redirect to the receipt.
+|    holder name, expiry date, CVV and status (Active / Blocked).
+| 3. PHP charges the card through Stripe (sandbox / test mode).
+|    Stripe approves or declines it (e.g. insufficient funds).
+| 4. Approved: mark the penalty Paid (with the Stripe payment ID)
+|    and open the receipt.
 |
 | The amount always comes from the database, never from the form.
 */
@@ -194,36 +197,73 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             throw new Exception('Payment declined: this card has expired.');
         }
 
-        if ((float) $card['card_balance'] < $amount) {
-            throw new Exception('Payment declined: insufficient card balance.');
+        /*
+        |------------------------------------------------------------------
+        | 4. Charge the card through Stripe (sandbox)
+        |------------------------------------------------------------------
+        */
+
+        $stripe = stripeConfig();
+
+        $amountInSen = toStripeAmount($amount);
+        $minInSen    = toStripeAmount($stripe['min_amount'] ?? 2.00);
+
+        if ($amountInSen < $minInSen) {
+            throw new Exception(
+                'Card payment needs at least ' . formatCurrency($stripe['min_amount'] ?? 2.00)
+                . '. Please pay this penalty at the library counter.'
+            );
+        }
+
+        // Stripe's ready-made test card for this sandbox number.
+        $testCard = stripeTestPaymentMethod($cardNumber);
+
+        if ($testCard === null) {
+            throw new Exception('Payment declined: this card cannot be used in test mode.');
+        }
+
+        try {
+            $intent = \Stripe\PaymentIntent::create([
+                'amount'               => $amountInSen,
+                'currency'             => $stripe['currency'] ?? 'myr',
+                'payment_method'       => $testCard,
+                'payment_method_types' => ['card'],
+                'confirm'              => true,
+                'description'          => 'Library penalty ' . $penalty['penalty_id'] . ' - ' . $penalty['title'],
+                'metadata'             => [
+                    'penalty_id' => $penalty['penalty_id'],
+                    'user_id'    => (string) $userId,
+                    'card_id'    => $card['card_id'],
+                ],
+            ]);
+        } catch (\Stripe\Exception\CardException $declined) {
+            // The bank (Stripe sandbox) said no, e.g. "Your card has insufficient funds."
+            throw new Exception('Payment declined: ' . $declined->getError()->message);
+        }
+
+        if ($intent->status !== 'succeeded') {
+            throw new Exception('Payment was not completed. Please try another card.');
         }
 
 
         /*
         |------------------------------------------------------------------
-        | 4. Deduct the balance and mark the penalty Paid
+        | 5. Mark the penalty Paid
         |------------------------------------------------------------------
         */
-
-        $stmt = $pdo->prepare("
-            UPDATE payment_card
-            SET card_balance = card_balance - ?
-            WHERE card_id = ?
-        ");
-
-        $stmt->execute([$amount, $card['card_id']]);
 
         $stmt = $pdo->prepare("
             UPDATE Penalty
             SET penalty_status = 'Paid',
                 payment_date = CURDATE(),
                 payment_method = 'Card',
-                card_id = ?
+                card_id = ?,
+                stripe_payment_intent = ?
             WHERE penalty_id = ?
             AND penalty_status = 'Unpaid'
         ");
 
-        $stmt->execute([$card['card_id'], $penalty['penalty_id']]);
+        $stmt->execute([$card['card_id'], $intent->id, $penalty['penalty_id']]);
 
         if ($stmt->rowCount() !== 1) {
             throw new Exception('Unable to record the payment. Please try again.');
@@ -233,7 +273,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         setSuccess(
             'Payment successful. ' . formatCurrency($amount)
-            . ' was charged to card ending ' . substr($cardNumber, -4) . '.'
+            . ' was charged to ' . $card['card_brand'] . ' card ending ' . substr($cardNumber, -4) . '.'
         );
 
         redirect('receipt.php?id=' . urlencode($penalty['penalty_id']));
@@ -246,8 +286,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         error_log('Card payment error: ' . $e->getMessage());
 
-        if ($e instanceof PDOException) {
+        if (isset($intent) && $intent->status === 'succeeded') {
+            // Charged, but saving failed: keep the reference so the
+            // librarian can mark it paid by hand.
+            error_log('PAID BUT NOT SAVED: ' . $penaltyId . ' ' . $intent->id);
+            setError(
+                'Your card was charged but the payment could not be saved. '
+                . 'Please show this reference at the counter: ' . $intent->id
+            );
+        } elseif ($e instanceof PDOException) {
             setError('Database error. The payment was not processed.');
+        } elseif ($e instanceof \Stripe\Exception\ApiErrorException) {
+            setError('Payment service error: ' . $e->getMessage());
         } else {
             setError($e->getMessage());
         }

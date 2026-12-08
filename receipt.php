@@ -44,8 +44,12 @@ $stmt = $pdo->prepare("
         p.penalty_status,
         p.payment_date,
         p.payment_method,
+        p.stripe_payment_intent,
         c.card_number,
         c.card_holder,
+        c.card_brand,
+        c.expiry_month,
+        c.expiry_year,
         r.return_id,
         r.return_date,
         r.return_status,
@@ -98,8 +102,14 @@ $paidByCard    = ($receipt['payment_method'] ?? '') === 'Card';
 $paymentMethod = $paidByCard ? 'Card' : 'Counter / Manual';
 
 // Only the last 4 digits of the card are ever shown.
-if ($paidByCard && !empty($receipt['card_number'])) {
+$hasCardInfo = $paidByCard && !empty($receipt['card_number']);
+
+if ($hasCardInfo) {
     $paymentMethod = 'Card •••• ' . substr($receipt['card_number'], -4);
+
+    // For the "Show Card" panel: first 4 + last 4 digits only, never the CVV.
+    $maskedNumber = substr($receipt['card_number'], 0, 4) . ' •••• •••• ' . substr($receipt['card_number'], -4);
+    $cardExpiry   = sprintf('%02d/%02d', $receipt['expiry_month'], $receipt['expiry_year'] % 100);
 }
 
 $overdueDays   = (int) $receipt['overdue_days'];
@@ -146,12 +156,79 @@ require_once 'includes/header.php';
     </a>
 
     <div class="btn-group">
+        <?php if ($hasCardInfo): ?>
+            <button type="button"
+                    class="btn btn-outline"
+                    data-toggle-card
+                    aria-expanded="false"
+                    aria-controls="receiptCard">
+                <?= icon('card') ?> <span>Show Card</span>
+            </button>
+        <?php endif; ?>
+
         <button type="button" class="btn btn-primary" onclick="printReceipt();">
             <?= icon('printer') ?> Print / Save as PDF
         </button>
     </div>
 
 </div>
+
+<?php if ($hasCardInfo): ?>
+    <!-- Card used for this payment (screen only, never printed) -->
+    <section class="receipt-card no-print" id="receiptCard" hidden>
+
+        <div class="card-preview">
+            <span class="card-chip"></span>
+            <span class="card-preview-number"><?= e($maskedNumber) ?></span>
+            <div class="card-preview-bottom">
+                <span>
+                    <small>Card Holder</small>
+                    <b><?= e($receipt['card_holder']) ?></b>
+                </span>
+                <span>
+                    <small>Expires</small>
+                    <b><?= e($cardExpiry) ?></b>
+                </span>
+            </div>
+            <span class="card-preview-brand"><?= e($receipt['card_brand']) ?></span>
+        </div>
+
+        <dl class="detail-grid">
+            <dt>Card</dt>
+            <dd><?= e($receipt['card_brand']) ?> ending <?= e(substr($receipt['card_number'], -4)) ?></dd>
+
+            <dt>Card Holder</dt>
+            <dd><?= e($receipt['card_holder']) ?></dd>
+
+            <dt>Expiry</dt>
+            <dd><?= e($cardExpiry) ?></dd>
+
+            <dt>Amount Charged</dt>
+            <dd><?= e(formatCurrency($totalAmount)) ?></dd>
+
+            <?php if (!empty($receipt['stripe_payment_intent'])): ?>
+                <dt>Transaction ID</dt>
+                <dd><code><?= e($receipt['stripe_payment_intent']) ?></code></dd>
+            <?php endif; ?>
+        </dl>
+
+    </section>
+
+    <script>
+    // Show / hide the card panel.
+    document.addEventListener('DOMContentLoaded', function () {
+        const button = document.querySelector('[data-toggle-card]');
+        const panel  = document.getElementById('receiptCard');
+
+        button.addEventListener('click', function () {
+            const open = panel.hidden;
+            panel.hidden = !open;
+            button.setAttribute('aria-expanded', open ? 'true' : 'false');
+            button.querySelector('span').textContent = open ? 'Hide Card' : 'Show Card';
+        });
+    });
+    </script>
+<?php endif; ?>
 
 <article class="receipt">
 
