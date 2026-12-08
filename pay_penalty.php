@@ -16,10 +16,11 @@ requireLogin();
 | 1. The user types the card details on THIS page.
 | 2. PHP looks the card up in the payment_card table (DATABASE) and checks
 |    holder name, expiry date, CVV and status (Active / Blocked).
-| 3. PHP charges the card through Stripe (sandbox / test mode).
-|    Stripe approves or declines it (e.g. insufficient funds).
-| 4. Approved: mark the penalty Paid (with the Stripe payment ID)
-|    and open the receipt.
+| 3. All OK: PHP creates a Stripe Checkout page (sandbox / test mode) and
+|    REDIRECTS the user there. The user enters the same card number on
+|    Stripe's page and Stripe approves or declines it.
+| 4. Stripe sends the user back to payment_success.php, which asks Stripe
+|    if it was really paid, marks the penalty Paid and opens the receipt.
 |
 | The amount always comes from the database, never from the form.
 */
@@ -49,6 +50,7 @@ function loadPenalty(PDO $pdo, string $penaltyId, $userId, bool $lock = false)
             p.overdue_days,
             p.penalty_amount,
             p.penalty_status,
+            p.stripe_session_id,
             r.return_status,
             b.book_id,
             b.title
@@ -79,6 +81,11 @@ if (!$penalty) {
 if ($penalty['penalty_status'] === 'Paid') {
     setSuccess('This penalty has already been paid.');
     redirect('receipt.php?id=' . urlencode($penalty['penalty_id']));
+}
+
+// Came back from Stripe with "Back" / cancel.
+if ($_SERVER['REQUEST_METHOD'] !== 'POST' && ($_GET['payment'] ?? '') === 'cancelled') {
+    setError('Payment cancelled. You have not been charged.');
 }
 
 
@@ -199,7 +206,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         /*
         |------------------------------------------------------------------
-        | 4. Charge the card through Stripe (sandbox)
+        | 4. Create the Stripe Checkout page (sandbox)
         |------------------------------------------------------------------
         */
 
@@ -215,74 +222,87 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             );
         }
 
-        // Stripe's ready-made test card for this sandbox number.
-        $testCard = stripeTestPaymentMethod($cardNumber);
-
-        if ($testCard === null) {
+        // Only Stripe sandbox card numbers work in test mode.
+        if (stripeTestPaymentMethod($cardNumber) === null) {
             throw new Exception('Payment declined: this card cannot be used in test mode.');
         }
 
-        try {
-            $intent = \Stripe\PaymentIntent::create([
-                'amount'               => $amountInSen,
-                'currency'             => $stripe['currency'] ?? 'myr',
-                'payment_method'       => $testCard,
-                'confirm'              => true,
-                // Payment methods are managed by Stripe ("dynamic payment
-                // methods"). We charge on the server with no redirect page,
-                // so redirect-based methods (e.g. FPX) are switched off.
-                'automatic_payment_methods' => [
-                    'enabled'         => true,
-                    'allow_redirects' => 'never',
-                ],
-                'description'          => 'Library penalty ' . $penalty['penalty_id'] . ' - ' . $penalty['title'],
-                'metadata'             => [
-                    'penalty_id' => $penalty['penalty_id'],
-                    'user_id'    => (string) $userId,
-                    'card_id'    => $card['card_id'],
-                ],
-            ]);
-        } catch (\Stripe\Exception\CardException $declined) {
-            // The bank (Stripe sandbox) said no, e.g. "Your card has insufficient funds."
-            throw new Exception('Payment declined: ' . $declined->getError()->message);
+        // Close an earlier Stripe page for this penalty that is still open,
+        // so the same penalty cannot be paid twice.
+        if (!empty($penalty['stripe_session_id'])) {
+            try {
+                $oldSession = \Stripe\Checkout\Session::retrieve($penalty['stripe_session_id']);
+
+                if ($oldSession->status === 'open') {
+                    $oldSession->expire();
+                } elseif ($oldSession->payment_status === 'paid') {
+                    // Paid before but not recorded (e.g. browser closed).
+                    $pdo->commit();
+                    redirect('payment_success.php?session_id=' . urlencode($oldSession->id));
+                }
+            } catch (\Stripe\Exception\ApiErrorException $ignored) {
+                // Old page not found (e.g. made with another key). Ignore it.
+            }
         }
 
-        if ($intent->status !== 'succeeded') {
-            throw new Exception('Payment was not completed. Please try another card.');
+        $baseUrl = appBaseUrl();
+
+        $metadata = [
+            'penalty_id' => $penalty['penalty_id'],
+            'user_id'    => (string) $userId,
+            'card_id'    => $card['card_id'],
+        ];
+
+        $sessionParams = [
+            'mode'       => 'payment',
+            'line_items' => [[
+                'quantity'   => 1,
+                'price_data' => [
+                    'currency'     => $stripe['currency'] ?? 'myr',
+                    'unit_amount'  => $amountInSen,
+                    'product_data' => [
+                        'name'        => 'Library Penalty ' . $penalty['penalty_id'],
+                        'description' => 'Book: ' . $penalty['title'],
+                    ],
+                ],
+            ]],
+            'metadata'            => $metadata,
+            'payment_intent_data' => [
+                'description' => 'Library penalty ' . $penalty['penalty_id'] . ' - ' . $penalty['title'],
+                'metadata'    => $metadata,
+            ],
+            'success_url' => $baseUrl . '/payment_success.php?session_id={CHECKOUT_SESSION_ID}',
+            'cancel_url'  => $baseUrl . '/pay_penalty.php?id=' . urlencode($penalty['penalty_id']) . '&payment=cancelled',
+        ];
+
+        $email = currentUser()['email'] ?? '';
+        if ($email !== '') {
+            $sessionParams['customer_email'] = $email;
         }
 
+        $session = \Stripe\Checkout\Session::create($sessionParams);
 
-        /*
-        |------------------------------------------------------------------
-        | 5. Mark the penalty Paid
-        |------------------------------------------------------------------
-        */
-
+        // Remember which Stripe page belongs to this penalty.
         $stmt = $pdo->prepare("
             UPDATE Penalty
-            SET penalty_status = 'Paid',
-                payment_date = CURDATE(),
-                payment_method = 'Card',
-                card_id = ?,
-                stripe_payment_intent = ?
+            SET stripe_session_id = ?
             WHERE penalty_id = ?
             AND penalty_status = 'Unpaid'
         ");
 
-        $stmt->execute([$card['card_id'], $intent->id, $penalty['penalty_id']]);
-
-        if ($stmt->rowCount() !== 1) {
-            throw new Exception('Unable to record the payment. Please try again.');
-        }
+        $stmt->execute([$session->id, $penalty['penalty_id']]);
 
         $pdo->commit();
 
-        setSuccess(
-            'Payment successful. ' . formatCurrency($amount)
-            . ' was charged to ' . $card['card_brand'] . ' card ending ' . substr($cardNumber, -4) . '.'
-        );
 
-        redirect('receipt.php?id=' . urlencode($penalty['penalty_id']));
+        /*
+        |------------------------------------------------------------------
+        | 5. Send the user to Stripe's payment page
+        |------------------------------------------------------------------
+        */
+
+        header('Location: ' . $session->url, true, 303);
+        exit;
 
     } catch (Throwable $e) {
 
@@ -292,15 +312,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         error_log('Card payment error: ' . $e->getMessage());
 
-        if (isset($intent) && $intent->status === 'succeeded') {
-            // Charged, but saving failed: keep the reference so the
-            // librarian can mark it paid by hand.
-            error_log('PAID BUT NOT SAVED: ' . $penaltyId . ' ' . $intent->id);
-            setError(
-                'Your card was charged but the payment could not be saved. '
-                . 'Please show this reference at the counter: ' . $intent->id
-            );
-        } elseif ($e instanceof PDOException) {
+        if ($e instanceof PDOException) {
             setError('Database error. The payment was not processed.');
         } elseif ($e instanceof \Stripe\Exception\ApiErrorException) {
             setError('Payment service error: ' . $e->getMessage());
@@ -381,9 +393,9 @@ require_once 'includes/header.php';
 
         <form method="POST"
               action="pay_penalty.php?id=<?= e(urlencode($penalty['penalty_id'])) ?>"
-              data-confirm="Pay <?= e(formatCurrency($penalty['penalty_amount'])) ?> now with this card?"
-              data-confirm-title="Confirm Payment"
-              data-confirm-ok="Pay Now"
+              data-confirm="Your card details will be checked, then you will go to Stripe's secure page to pay <?= e(formatCurrency($penalty['penalty_amount'])) ?>. Continue?"
+              data-confirm-title="Continue to Payment"
+              data-confirm-ok="Continue"
               autocomplete="off">
 
             <?= csrfField() ?>
@@ -438,9 +450,17 @@ require_once 'includes/header.php';
                 </div>
             </div>
 
+            <div class="info-note">
+                <?= icon('card') ?>
+                <span>
+                    After the check you will go to <strong>Stripe's secure payment page</strong>.
+                    Enter the <strong>same card number</strong> there to finish paying.
+                </span>
+            </div>
+
             <div class="pay-actions">
                 <button type="submit" class="btn btn-success">
-                    <?= icon('card') ?> Pay <?= e(formatCurrency($penalty['penalty_amount'])) ?>
+                    <?= icon('card') ?> Continue to Pay <?= e(formatCurrency($penalty['penalty_amount'])) ?>
                 </button>
 
                 <a href="payment_history.php" class="btn btn-secondary">
